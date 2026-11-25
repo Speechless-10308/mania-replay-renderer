@@ -1,0 +1,77 @@
+import { upperBound } from "./format.js";
+import { judgeStable } from "./stable-judgement.js";
+
+export function trackRate(mods) {
+  if (mods & ((1 << 6) | (1 << 9))) return 1.5;
+  return mods & (1 << 8) ? 0.75 : 1;
+}
+
+function laneInputs(frames, keys) {
+  const inputs = Array.from({ length: keys }, () => []);
+  let held = 0;
+  for (const frame of frames) {
+    const changed = held ^ frame.keys;
+    for (let column = 0; column < keys; column++) {
+      const bit = 1 << column;
+      if (changed & bit)
+        inputs[column].push({
+          time: frame.time,
+          down: Boolean(frame.keys & bit),
+        });
+    }
+    held = frame.keys;
+  }
+  return inputs;
+}
+
+export function simulate(
+  map,
+  { frames, judgementFrames = frames, mods, life },
+) {
+  const mirror = Boolean(mods & (1 << 30));
+  const notes = map.notes.map((note) => ({
+    ...note,
+    column: mirror ? map.keys - 1 - note.column : note.column,
+  }));
+  const inputs = laneInputs(frames, map.keys);
+  const { events, counts, maxCombo } = judgeStable(
+    notes,
+    judgementFrames,
+    map.keys,
+    map.od,
+    mods,
+  );
+  const hits = events.filter((event) => event.type === "hit");
+  return {
+    notes,
+    inputs,
+    events,
+    hits,
+    counts,
+    maxCombo,
+    at(time) {
+      const state = events[upperBound(events, time, (event) => event.time) - 1];
+      const hitIndex = upperBound(hits, time, (event) => event.time);
+      const keys = frames[upperBound(frames, time, (frame) => frame.time) - 1];
+      const lifeIndex = upperBound(life, time, (pair) => pair[0]);
+      const left = life[lifeIndex - 1];
+      const right = life[lifeIndex];
+      const health =
+        left && right
+          ? left[1] +
+            ((right[1] - left[1]) * (time - left[0])) / (right[0] - left[0])
+          : left
+            ? left[1]
+            : 1;
+      return {
+        combo: 0,
+        accuracy: 1,
+        ...state,
+        score: state ? state.score : 0,
+        keys: keys ? keys.keys : 0,
+        health,
+        hitIndex,
+      };
+    },
+  };
+}

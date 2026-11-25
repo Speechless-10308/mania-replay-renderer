@@ -1,0 +1,202 @@
+import { displayMods, JUDGEMENTS } from "./format.js";
+
+const characters = "0123456789.%×";
+const glyphName = { ".": "dot", "%": "percent", "×": "x" };
+const stableFontAtlasSize = 512;
+const previous = new WeakMap();
+const artNames = [
+  "ranking-title",
+  "ranking-panel",
+  "ranking-maxcombo",
+  "ranking-accuracy",
+  "ranking-graph",
+  "pause-replay",
+  "menu-back",
+  "scorebar-bg",
+];
+const modNames = {
+  NF: "nofail",
+  EZ: "easy",
+  HD: "hidden",
+  HR: "hardrock",
+  SD: "suddendeath",
+  DT: "doubletime",
+  HT: "halftime",
+  NC: "nightcore",
+  FL: "flashlight",
+  PF: "perfect",
+  FI: "fadein",
+  RD: "random",
+  "Score V2": "scorev2",
+  MR: "mirror",
+};
+
+export async function loadSkinDisplay(skin, mods) {
+  const prefix = skin.config.fonts.get("scoreprefix") || "score";
+  const overlap = Number(skin.config.fonts.get("scoreoverlap")) || 0;
+  const grades = ["SS", "S", "A", "B", "C", "D"];
+  const labels = mods
+    ? displayMods(mods)
+        .split(" · ")
+        .filter((label) => label in modNames)
+    : [];
+  const [digits, badges, art, modSprites, health, results, cursor] =
+    await Promise.all([
+      Promise.all(
+        Array.from(characters, async (char) => [
+          char,
+          await skin.load(`${prefix}-${glyphName[char] || char}`),
+        ]),
+      ),
+      Promise.all(
+        grades.map(async (grade) => [
+          grade,
+          await skin.load(`ranking-${grade === "SS" ? "X" : grade}`),
+        ]),
+      ),
+      Promise.all(artNames.map(async (name) => [name, await skin.load(name)])),
+      Promise.all(
+        labels.map(async (label) => [
+          label,
+          await skin.load(`selection-mod-${modNames[label]}`),
+        ]),
+      ),
+      skin.animation("scorebar-colour"),
+      Promise.all(
+        JUDGEMENTS.map(async (result) => [
+          result,
+          await skin.maniaRankingSprite(result),
+        ]),
+      ),
+      skin.menuCursor(),
+    ]);
+  const stableDigits = new Map(
+    digits.map(([char, glyph]) => {
+      const image = glyph && glyph.image;
+      // Oversized glyphs still advance the text in stable, even when their texture
+      // cannot fit into the score font atlas.
+      const oversized =
+        image &&
+        (image.naturalWidth > stableFontAtlasSize ||
+          image.naturalHeight > stableFontAtlasSize);
+      return [char, oversized ? { ...glyph, image: null } : glyph];
+    }),
+  );
+  return {
+    digits: new Map(digits),
+    stableDigits,
+    badges: new Map(badges),
+    art: new Map(art),
+    modSprites,
+    health,
+    healthFrameRate: Math.max(
+      1,
+      Number(skin.config.general.get("animationframerate")) || 60,
+    ),
+    results: new Map(results),
+    cursor,
+    overlap,
+  };
+}
+
+export function skinNumber(
+  element,
+  value,
+  display,
+  { fixed = false, overlap, profile = "stable" } = {},
+) {
+  const last = previous.get(element);
+  if (
+    last &&
+    last.value === value &&
+    last.display === display &&
+    last.fixed === fixed &&
+    last.overlap === overlap &&
+    last.profile === profile
+  )
+    return;
+  previous.set(element, { value, display, fixed, overlap, profile });
+  paintGlyphs(
+    element,
+    value,
+    numberGlyphs(value, display, { fixed, overlap, profile }),
+  );
+}
+
+export function numberGlyphs(
+  value,
+  display,
+  { fixed = false, overlap, profile = "stable" } = {},
+) {
+  const digits =
+    display && (profile === "lazer" ? display.digits : display.stableDigits);
+  const glyphs = digits ? Array.from(value, (char) => digits.get(char)) : [];
+  return layoutGlyphs(
+    glyphs,
+    display
+      ? {
+          fixedWidth: fixed && digits.get("0") ? digits.get("0").width : 0,
+          overlap: overlap === undefined ? display.overlap : overlap,
+        }
+      : {},
+  );
+}
+
+export function skinBadge(element, title, sprite) {
+  paintGlyphs(element, title, layoutGlyphs(sprite ? [sprite] : []));
+}
+
+function layoutGlyphs(glyphs, { overlap = 0, fixedWidth = 0 } = {}) {
+  if (!glyphs.length || !glyphs.every(Boolean)) return null;
+  const spacing = Math.max(-10, Math.min(10, overlap));
+  const height = Math.max(...glyphs.map((glyph) => glyph.height));
+  const positions = [];
+  let width = 0;
+  for (const glyph of glyphs) {
+    const slot = Math.max(glyph.width, fixedWidth);
+    positions.push({
+      glyph,
+      x: width + (slot - glyph.width) / 2,
+      y: height - glyph.height,
+    });
+    width += slot - spacing;
+  }
+  return { positions, width: width + spacing, height };
+}
+
+function paintGlyphs(element, title, layout) {
+  if (!layout) {
+    element.textContent = title;
+    return;
+  }
+  let canvas = element.querySelector("canvas");
+  let text = element.querySelector(".sr-only");
+  if (!canvas) {
+    element.textContent = "";
+    text = document.createElement("span");
+    text.className = "sr-only";
+    canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    element.append(text, canvas);
+  }
+  if (text.textContent !== title) text.textContent = title;
+  const { positions, width, height } = layout;
+  const pixelWidth = Math.ceil(width * 2);
+  const pixelHeight = Math.ceil(height * 2);
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+  if (canvas.style.getPropertyValue("--sprite-width") !== String(width))
+    canvas.style.setProperty("--sprite-width", width);
+  const context = canvas.getContext("2d");
+  context.clearRect(0, 0, pixelWidth, pixelHeight);
+  for (const { glyph, x, y } of positions) {
+    if (glyph.image)
+      context.drawImage(
+        glyph.image,
+        x * 2,
+        y * 2,
+        glyph.width * 2,
+        glyph.height * 2,
+      );
+  }
+}

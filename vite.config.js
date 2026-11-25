@@ -1,0 +1,72 @@
+import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
+import { resolve } from "node:path";
+import { defineConfig } from "vite";
+import { samples } from "./src/samples.js";
+
+function localSamples() {
+  const assets = new Map();
+  return {
+    name: "local-replay-samples",
+    apply: "serve",
+    configureServer(server) {
+      const locate = (path) => resolve(server.config.root, path);
+      const files = existsSync(locate("tests"))
+        ? readdirSync(locate("tests"))
+        : [];
+      const sources = samples.map((sample, index) => {
+        const file = files.find(
+          (name) =>
+            name.endsWith(".osr") &&
+            name.includes(index === 0 ? "GHOST" : "Yoru"),
+        );
+        if (file) assets.set(`/replay/${index}`, locate(`tests/${file}`));
+        return { ...sample, replay: Boolean(file) };
+      });
+      for (const sample of samples)
+        assets.set(
+          `/archive/${sample.setId}`,
+          locate(`.local-samples/${sample.setId}.osz`),
+        );
+
+      server.middlewares.use("/__local", (request, response, next) => {
+        const path = decodeURIComponent(request.url.split("?")[0]);
+        if (path === "/manifest") {
+          response.setHeader("Content-Type", "application/json; charset=utf-8");
+          response.end(JSON.stringify({ samples: sources }));
+          return;
+        }
+        const file = assets.get(path);
+        if (!file || !existsSync(file)) {
+          response.statusCode = 404;
+          response.end();
+          return;
+        }
+        response.setHeader("Content-Length", statSync(file).size);
+        response.setHeader("Content-Type", "application/octet-stream");
+        if (request.method === "HEAD") response.end();
+        else createReadStream(file).on("error", next).pipe(response);
+      });
+    },
+  };
+}
+
+export default defineConfig({
+  base: "./",
+  plugins: [localSamples()],
+  build: {
+    target: "es2015",
+    assetsInlineLimit: 0,
+    rolldownOptions: {
+      onLog(level, log, handle) {
+        // Mediabunny is loaded only after the export form checks WebCodecs and BigInt.
+        if (
+          log.code === "TOLERATED_TRANSFORM" &&
+          log.id?.includes("/node_modules/mediabunny/") &&
+          log.message.includes("Big integer literals")
+        )
+          return;
+        handle(level, log);
+      },
+    },
+  },
+});

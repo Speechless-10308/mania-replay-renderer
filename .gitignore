@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.local-samples/
+references/
+osu! Default Skin Template (20210821)/
+tests/Skins/
+aller.zip
+Local/

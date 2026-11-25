@@ -1,0 +1,24 @@
+{
+  "name": "mania-replay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 4173 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "samples": "node scripts/fetch-samples.mjs",
+    "test": "node --test checks/*.test.mjs",
+    "format": "prettier --write index.html src scripts checks vite.config.js README.md package.json"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3",
+    "lzma": "^2.3.2",
+    "mediabunny": "^1.66.4",
+    "spark-md5": "^3.0.2"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.1",
+    "vite": "^8.3.8"
+  }
+}
