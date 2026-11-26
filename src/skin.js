@@ -1,5 +1,6 @@
 import { unzipSync } from "fflate";
 import { JUDGEMENTS } from "./format.js";
+import { soundFile, soundPath } from "./sound-assets.js";
 
 const skinPath = (value) =>
   value
@@ -39,9 +40,10 @@ export function parseSkin(text) {
         .slice(separator + 1)
         .split("//")[0]
         .trim();
-      if (!value) continue;
+      // Stable reads the first definition of a field within each section.
+      if (fields.has(key)) continue;
       fields.set(key, value);
-      if (key === "keys") mania.set(Number(value), fields);
+      if (key === "keys" && value) mania.set(Number(value), fields);
     }
   }
   return {
@@ -74,7 +76,19 @@ function relativeAssets(files) {
         () => new Blob([bytes], { type: "image/png" }),
       ]),
   );
-  return { config, images };
+  const sounds = new Map(
+    entries
+      .filter(
+        ([path]) =>
+          path.toLowerCase().startsWith(base.toLowerCase()) &&
+          soundFile.test(path),
+      )
+      .map(([path, bytes]) => [
+        soundPath(path.slice(base.length)),
+        () => new Blob([bytes]),
+      ]),
+  );
+  return { config, images, sounds };
 }
 
 function readImage(blob) {
@@ -87,10 +101,24 @@ function readImage(blob) {
   }).finally(() => URL.revokeObjectURL(url));
 }
 
+function readStageImage(blob) {
+  return typeof createImageBitmap === "function"
+    ? createImageBitmap(blob, { premultiplyAlpha: "premultiply" }).catch(() =>
+        readImage(blob),
+      )
+    : readImage(blob);
+}
+
 export class Skin {
-  constructor(config = {}, files = new Map(), label = "内置皮肤") {
+  constructor(
+    config = {},
+    files = new Map(),
+    label = "内置皮肤",
+    sounds = new Map(),
+  ) {
     this.config = parseSkin(typeof config === "string" ? config : "");
     this.files = files;
+    this.sounds = sounds;
     this.name = this.config.general.get("name") || label;
     this.sprites = new Map();
     this.fallback = null;
@@ -99,16 +127,22 @@ export class Skin {
   static async fromArchive(buffer, label) {
     const files = unzipSync(new Uint8Array(buffer), {
       filter: ({ name, originalSize }) =>
-        /(?:\.png|(?:^|[/\\])skin\.ini)$/i.test(name) &&
+        (/(?:\.png|(?:^|[/\\])skin\.ini)$/i.test(name) ||
+          soundFile.test(name)) &&
         originalSize < 16 * 1024 * 1024,
     });
-    const { config, images } = relativeAssets(files);
-    return new Skin(new TextDecoder().decode(config), images, label);
+    const { config, images, sounds } = relativeAssets(files);
+    return new Skin(new TextDecoder().decode(config), images, label, sounds);
   }
 
   static async fromLocal(files, base = "./__local/skin/") {
     if (!files.includes("skin.ini")) return new Skin();
-    const url = (name) => `${base}${encodeURIComponent(name)}`;
+    const url = (name) =>
+      base +
+      name
+        .split("/")
+        .map((part) => encodeURIComponent(part).replace(/%40/g, "@"))
+        .join("/");
     const response = await fetch(url("skin.ini"));
     if (!response.ok) return new Skin();
     const images = new Map(
@@ -119,30 +153,48 @@ export class Skin {
           async () => (await fetch(url(name))).blob(),
         ]),
     );
-    return new Skin(await response.text(), images);
+    const sounds = new Map(
+      files
+        .filter((name) => soundFile.test(name))
+        .map((name) => [
+          soundPath(name),
+          async () => {
+            const response = await fetch(url(name));
+            if (!response.ok) throw new Error(`皮肤音效无法读取。 ${name}`);
+            return response.blob();
+          },
+        ]),
+    );
+    return new Skin(await response.text(), images, undefined, sounds);
+  }
+
+  spriteSource(key, decode = readImage) {
+    const hd = this.files.has(`${key}@2x`);
+    const read = this.files.get(hd ? `${key}@2x` : key);
+    if (!read) return null;
+    const scale = hd ? 2 : 1;
+    return () =>
+      Promise.resolve()
+        .then(read)
+        .then(decode)
+        .then((image) => ({
+          image,
+          width: (image.naturalWidth ?? image.width) / scale,
+          height: (image.naturalHeight ?? image.height) / scale,
+        }))
+        .catch((error) => {
+          console.warn("皮肤贴图加载失败", this.name, key, error);
+          return null;
+        });
   }
 
   async loadOwn(name) {
     if (!name || spriteName(name) === "none") return null;
     const key = spriteName(name);
     if (!this.sprites.has(key)) {
-      const hd = this.files.has(`${key}@2x`);
-      const read = this.files.get(hd ? `${key}@2x` : key);
       this.sprites.set(
         key,
-        read
-          ? Promise.resolve(read())
-              .then(readImage)
-              .then((image) => ({
-                image,
-                width: image.naturalWidth / (hd ? 2 : 1),
-                height: image.naturalHeight / (hd ? 2 : 1),
-              }))
-              .catch((error) => {
-                console.warn("皮肤贴图加载失败", this.name, key, error);
-                return null;
-              })
-          : Promise.resolve(null),
+        this.spriteSource(key)?.() || Promise.resolve(null),
       );
     }
     return this.sprites.get(key);
@@ -177,9 +229,12 @@ export class Skin {
 
   async maniaRankingSprite(result) {
     const name = `mania-hit${headNames[result]}`;
+    const image = await this.loadOwn(name);
+    // A one-pixel static sprite can reserve the result label for ranking-panel artwork.
+    if (image && image.width <= 1 && image.height <= 1) return image;
     return (
       (await this.loadOwn(`${name}-0`)) ||
-      (await this.loadOwn(name)) ||
+      image ||
       (this.fallback && this.fallback.maniaRankingSprite(result))
     );
   }
@@ -194,7 +249,24 @@ export class Skin {
     };
   }
 
-  async stage(keys) {
+  stageBottom(name) {
+    const key = spriteName(name);
+    if (key === "none") return [];
+    const frames = [];
+    for (let i = 0; ; i++) {
+      const read = this.spriteSource(`${key}-${i}`, readStageImage);
+      if (!read) break;
+      frames.push(read);
+    }
+    if (frames.length) return frames;
+    const still = this.spriteSource(key, readStageImage);
+    if (still) return [still];
+    if (key !== "mania-stage-bottom")
+      return this.stageBottom("mania-stage-bottom");
+    return this.fallback?.stageBottom(key) || [];
+  }
+
+  async stage(keys, viewportWidth = Infinity) {
     const fields = this.config.mania.get(keys) || new Map();
     const get = (key, fallback) => fields.get(key.toLowerCase()) || fallback;
     const art = async (key, fallback) => {
@@ -208,6 +280,18 @@ export class Skin {
       const frames = await this.ownAnimation(name);
       return frames.length ? frames : this.animation(fallback);
     };
+    const lighting = async (key, fallback) => {
+      const name = fields.get(key.toLowerCase());
+      if (!name) return this.animation(fallback);
+      const sprite = spriteName(name);
+      if (sprite === "none" || sprite === "null") return [];
+      const frames = await this.ownAnimation(name);
+      // An unresolved lighting override may use the skin's conventional file,
+      // but it must not introduce a light from the bundled skin.
+      return frames.length || sprite === spriteName(fallback)
+        ? frames
+        : this.ownAnimation(fallback);
+    };
     const number = (key, fallback, min = 0, max = 480) => {
       const value = Number(get(key, fallback));
       return Number.isFinite(value)
@@ -218,8 +302,23 @@ export class Skin {
       String(get(key, ""))
         .split(",")
         .map((value) => (value.trim() === "" ? NaN : Number(value)));
-    const spacing = list("ColumnSpacing");
-    const widths = list("ColumnWidth");
+    const rawWidths = list("ColumnWidth");
+    const rawSpacing = list("ColumnSpacing");
+    const widths = Array.from({ length: keys }, (_, index) =>
+      Number.isFinite(rawWidths[index])
+        ? Math.max(5, Math.min(100, rawWidths[index]))
+        : keys > 9
+          ? 23
+          : 30,
+    );
+    const spacing = widths
+      .slice(1)
+      .map((width, index) =>
+        Math.max(
+          -width,
+          Number.isFinite(rawSpacing[index]) ? rawSpacing[index] : 0,
+        ),
+      );
     const markerWidths = list("ColumnLineWidth");
     const holdLightWidths = list("LightingLWidth");
     const tapLightWidths = list("LightingNWidth");
@@ -246,16 +345,22 @@ export class Skin {
       const [r, g, b, a] = parts;
       return `rgba(${r},${g},${b},${a / 255})`;
     };
-    const position = number("ColumnStart", 136, 0, 850);
+    const start = number("ColumnStart", 136, -Infinity, Infinity);
+    const rightMargin = number("ColumnRight", 19, -Infinity, Infinity);
+    const position = Math.min(start, viewportWidth - rightMargin);
+    const width =
+      widths.reduce((total, value) => total + value, 0) +
+      spacing.reduce((total, value) => total + value, 0);
+    // The right margin shrinks both lanes and gaps when the stage would overflow.
+    const available =
+      viewportWidth - position - Math.min(rightMargin, viewportWidth - start);
+    const horizontalScale = Math.max(0, Math.min(1, available / width));
     let x = position;
     const columns = await Promise.all(
       Array.from({ length: keys }, async (_, index) => {
-        const columnWidth = Math.min(
-          150,
-          Math.max(6, widths[index] || (keys > 9 ? 23 : 30)),
-        );
+        const columnWidth = widths[index] * horizontalScale;
         const left = x;
-        x += columnWidth + (spacing[index] || 0);
+        x += columnWidth + (spacing[index] || 0) * horizontalScale;
         const theme =
           keys % 2 && index === (keys - 1) / 2
             ? "S"
@@ -320,15 +425,14 @@ export class Skin {
     );
     const end =
       columns[columns.length - 1].left + columns[columns.length - 1].width;
-    const [left, right, bottom, hint, stageLight, lightN, lightL, judgements] =
+    const [left, right, hint, stageLight, lightN, lightL, judgements] =
       await Promise.all([
         art("StageLeft", "mania-stage-left"),
         art("StageRight", "mania-stage-right"),
-        animation("StageBottom", "mania-stage-bottom"),
         art("StageHint", "mania-stage-hint"),
-        animation("StageLight", "mania-stage-light"),
-        animation("LightingN", "lightingN"),
-        animation("LightingL", "lightingL"),
+        lighting("StageLight", "mania-stage-light"),
+        lighting("LightingN", "lightingN"),
+        lighting("LightingL", "lightingL"),
         Promise.all(
           JUDGEMENTS.map((value) =>
             animation(`Hit${headNames[value]}`, `mania-hit${headNames[value]}`),
@@ -341,7 +445,7 @@ export class Skin {
       columns,
       left,
       right,
-      bottom,
+      bottom: this.stageBottom(get("StageBottom", "mania-stage-bottom")),
       hint,
       stageLight,
       lightN,
@@ -373,10 +477,9 @@ export class Skin {
       separator: color("ColourColumnLine", "#bcc9d4"),
       barline: color("ColourBarline", "#d3deebbc"),
       hitLine: color("ColourJudgementLine", "#ffffff"),
-      noteHeightScale: number(
-        "WidthForNoteHeightScale",
-        Math.min(...columns.map((column) => column.width)),
-      ),
+      noteHeightScale:
+        number("WidthForNoteHeightScale", Math.min(...widths)) *
+        horizontalScale,
       stageLightFrameRate: number("LightFramePerSecond", 60, 1, 120),
       judgements: new Map(JUDGEMENTS.map((value, i) => [value, judgements[i]])),
     };

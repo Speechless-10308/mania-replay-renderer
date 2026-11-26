@@ -20,6 +20,7 @@
 
       <main class="layout">
         <section class="player" aria-label="回放播放器">
+          <div id="results-transition" aria-hidden="true" hidden></div>
           <div id="display" class="display">
             <canvas
               id="stage"
@@ -287,6 +288,32 @@
                 <option value="lazer">osu!lazer（数字外观）</option>
               </select>
             </div>
+            <div class="asset-row">
+              <label for="music-volume">音乐音量</label>
+              <div class="volume-control">
+                <input
+                  id="music-volume"
+                  type="range"
+                  min="0"
+                  max="100"
+                  value="100"
+                />
+                <output id="music-volume-value" for="music-volume">100%</output>
+              </div>
+            </div>
+            <div class="asset-row">
+              <label for="sound-volume">音效音量</label>
+              <div class="volume-control">
+                <input
+                  id="sound-volume"
+                  type="range"
+                  min="0"
+                  max="100"
+                  value="60"
+                />
+                <output id="sound-volume-value" for="sound-volume">60%</output>
+              </div>
+            </div>
             <details>
               <summary>指定在线谱面集</summary>
               <form id="set-form" class="set-form">
@@ -305,15 +332,24 @@
           <section class="panel session" id="session" hidden>
             <h2 id="track-title"></h2>
             <p id="track-byline"></p>
-            <label for="scroll">下落速度</label
-            ><input
-              id="scroll"
-              type="range"
-              min="0.2"
-              max="1.8"
-              step="0.01"
-              value="0.98"
-            />
+            <label for="scroll">下落速度（通配）</label>
+            <div class="scroll-controls">
+              <input id="scroll" type="range" min="1" max="40" value="28" />
+              <input
+                id="scroll-value"
+                type="number"
+                min="1"
+                max="40"
+                value="28"
+                aria-label="下落速度（通配）"
+              />
+            </div>
+            <label id="flashlight-option" hidden>
+              <input id="full-flashlight-view" type="checkbox" /> FL 完整视野
+            </label>
+            <label id="original-speed-option" hidden>
+              <input id="original-speed" type="checkbox" /> 按谱面原速预览
+            </label>
           </section>
         </aside>
       </main>
@@ -364,8 +400,17 @@
             <div class="export-options">
               <label><input name="audio" type="checkbox" checked /> 音乐</label>
               <label
+                ><input name="sounds" type="checkbox" checked /> 音效</label
+              >
+              <label
                 ><input name="hud" type="checkbox" checked /> 游戏 HUD</label
               >
+              <label id="export-flashlight-option" hidden>
+                <input name="fullFlashlightView" type="checkbox" /> FL 完整视野
+              </label>
+              <label id="export-original-speed-option" hidden>
+                <input name="originalSpeed" type="checkbox" /> 按谱面原速导出
+              </label>
               <label id="export-save-option" hidden
                 ><input id="export-to-disk" type="checkbox" checked />
                 直接写入磁盘</label

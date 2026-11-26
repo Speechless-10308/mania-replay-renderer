@@ -154,6 +154,13 @@ class WebGLSurface extends SpriteBatch {
     this.bound.length = 0;
   }
 
+  releaseTexture(image) {
+    const texture = this.images.get(image);
+    if (!texture) return;
+    this.gl.deleteTexture(texture);
+    this.images.delete(image);
+  }
+
   dispose() {
     this.clearTextures();
     this.gl.getExtension("WEBGL_lose_context")?.loseContext();

@@ -1,4 +1,11 @@
-import { displayMods, JUDGEMENTS } from "./format.js";
+import {
+  displayMods,
+  FADE_IN,
+  FLASHLIGHT,
+  HIDDEN,
+  JUDGEMENTS,
+} from "./format.js";
+import { rankingNumberOptions, rankingNumberOrigin } from "./ranking-layout.js";
 
 const characters = "0123456789.%×";
 const glyphName = { ".": "dot", "%": "percent", "×": "x" };
@@ -34,13 +41,13 @@ const modNames = {
 export async function loadSkinDisplay(skin, mods) {
   const prefix = skin.config.fonts.get("scoreprefix") || "score";
   const overlap = Number(skin.config.fonts.get("scoreoverlap")) || 0;
-  const grades = ["SS", "S", "A", "B", "C", "D"];
+  const grades = ["SS", "SSH", "S", "SH", "A", "B", "C", "D"];
   const labels = mods
     ? displayMods(mods)
         .split(" · ")
         .filter((label) => label in modNames)
     : [];
-  const [digits, badges, art, modSprites, health, results, cursor] =
+  const [digits, badges, art, modSprites, health, results, cursor, customBack] =
     await Promise.all([
       Promise.all(
         Array.from(characters, async (char) => [
@@ -51,7 +58,7 @@ export async function loadSkinDisplay(skin, mods) {
       Promise.all(
         grades.map(async (grade) => [
           grade,
-          await skin.load(`ranking-${grade === "SS" ? "X" : grade}`),
+          await skin.load(`ranking-${grade.replace(/^SS/, "X")}`),
         ]),
       ),
       Promise.all(artNames.map(async (name) => [name, await skin.load(name)])),
@@ -69,6 +76,11 @@ export async function loadSkinDisplay(skin, mods) {
         ]),
       ),
       skin.menuCursor(),
+      skin.fallback
+        ? skin
+            .loadOwn("menu-back-0")
+            .then((frame) => frame || skin.loadOwn("menu-back"))
+        : null,
     ]);
   const stableDigits = new Map(
     digits.map(([char, glyph]) => {
@@ -95,6 +107,7 @@ export async function loadSkinDisplay(skin, mods) {
     ),
     results: new Map(results),
     cursor,
+    customBack,
     overlap,
   };
 }
@@ -126,7 +139,7 @@ export function skinNumber(
 export function numberGlyphs(
   value,
   display,
-  { fixed = false, overlap, profile = "stable" } = {},
+  { fixed = false, overlap, profile = "stable", ranking = false } = {},
 ) {
   const digits =
     display && (profile === "lazer" ? display.digits : display.stableDigits);
@@ -137,31 +150,74 @@ export function numberGlyphs(
       ? {
           fixedWidth: fixed && digits.get("0") ? digits.get("0").width : 0,
           overlap: overlap === undefined ? display.overlap : overlap,
+          ranking,
         }
       : {},
   );
+}
+
+export function skinRankingNumber(element, value, display, placement, profile) {
+  const run = numberGlyphs(
+    value,
+    display,
+    rankingNumberOptions(placement, profile),
+  );
+  const { x, y } = rankingNumberOrigin(placement, run);
+  element.style.left = `${x}px`;
+  element.style.top = `${y}px`;
+  element.style.setProperty("--sprite-scale", placement.zoom);
+  paintGlyphs(element, value, run);
 }
 
 export function skinBadge(element, title, sprite) {
   paintGlyphs(element, title, layoutGlyphs(sprite ? [sprite] : []));
 }
 
-function layoutGlyphs(glyphs, { overlap = 0, fixedWidth = 0 } = {}) {
+export function rankBadge(skin, grade, mods) {
+  if (
+    (grade === "S" || grade === "SS") &&
+    mods & (HIDDEN | FLASHLIGHT | FADE_IN)
+  ) {
+    const silver = skin.badges.get(`${grade}H`);
+    if (silver) return silver;
+  }
+  return skin.badges.get(grade);
+}
+
+function layoutGlyphs(
+  glyphs,
+  { overlap = 0, fixedWidth = 0, ranking = false } = {},
+) {
   if (!glyphs.length || !glyphs.every(Boolean)) return null;
   const spacing = Math.max(-10, Math.min(10, overlap));
-  const height = Math.max(...glyphs.map((glyph) => glyph.height));
+  const paintHeight = Math.max(...glyphs.map((glyph) => glyph.height));
   const positions = [];
   let width = 0;
+  let paintLeft = 0;
+  let paintRight = 0;
   for (const glyph of glyphs) {
-    const slot = Math.max(glyph.width, fixedWidth);
+    const slot =
+      ranking && fixedWidth ? fixedWidth : Math.max(glyph.width, fixedWidth);
+    const offset = Math.max(0, (slot - glyph.width) / 2);
+    const x = width + (ranking ? Math.trunc(offset) : offset);
     positions.push({
       glyph,
-      x: width + (slot - glyph.width) / 2,
-      y: height - glyph.height,
+      x,
+      y: ranking ? 0 : paintHeight - glyph.height,
     });
+    paintLeft = Math.min(paintLeft, x);
+    paintRight = Math.max(paintRight, x + glyph.width);
     width += slot - spacing;
   }
-  return { positions, width: width + spacing, height };
+  if (!(ranking && fixedWidth)) width += spacing;
+  return {
+    positions,
+    width,
+    height: ranking ? glyphs[0].height : paintHeight,
+    paintLeft,
+    paintWidth: Math.max(width, paintRight) - paintLeft,
+    paintHeight,
+  };
 }
 
 function paintGlyphs(element, title, layout) {
@@ -180,20 +236,22 @@ function paintGlyphs(element, title, layout) {
     element.append(text, canvas);
   }
   if (text.textContent !== title) text.textContent = title;
-  const { positions, width, height } = layout;
-  const pixelWidth = Math.ceil(width * 2);
-  const pixelHeight = Math.ceil(height * 2);
+  const { positions, paintWidth, paintHeight, paintLeft } = layout;
+  const pixelWidth = Math.ceil(paintWidth * 2);
+  const pixelHeight = Math.ceil(paintHeight * 2);
   if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
   if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-  if (canvas.style.getPropertyValue("--sprite-width") !== String(width))
-    canvas.style.setProperty("--sprite-width", width);
+  if (canvas.style.getPropertyValue("--sprite-width") !== String(paintWidth))
+    canvas.style.setProperty("--sprite-width", paintWidth);
+  if (canvas.style.getPropertyValue("--sprite-left") !== String(paintLeft))
+    canvas.style.setProperty("--sprite-left", paintLeft);
   const context = canvas.getContext("2d");
   context.clearRect(0, 0, pixelWidth, pixelHeight);
   for (const { glyph, x, y } of positions) {
     if (glyph.image)
       context.drawImage(
         glyph.image,
-        x * 2,
+        (x - paintLeft) * 2,
         y * 2,
         glyph.width * 2,
         glyph.height * 2,

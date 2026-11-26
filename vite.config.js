@@ -10,16 +10,17 @@ function localSamples() {
     apply: "serve",
     configureServer(server) {
       const locate = (path) => resolve(server.config.root, path);
-      const files = existsSync(locate("tests"))
-        ? readdirSync(locate("tests"))
-        : [];
+      const files = [];
+      for (const folder of ["tests/Replays", "tests"]) {
+        if (!existsSync(locate(folder))) continue;
+        for (const name of readdirSync(locate(folder))) {
+          if (name.endsWith(".osr")) files.push({ name, folder });
+        }
+      }
       const sources = samples.map((sample, index) => {
-        const file = files.find(
-          (name) =>
-            name.endsWith(".osr") &&
-            name.includes(index === 0 ? "GHOST" : "Yoru"),
-        );
-        if (file) assets.set(`/replay/${index}`, locate(`tests/${file}`));
+        const file = files.find(({ name }) => name.includes(sample.replayName));
+        if (file)
+          assets.set(`/replay/${index}`, locate(`${file.folder}/${file.name}`));
         return { ...sample, replay: Boolean(file) };
       });
       for (const sample of samples)

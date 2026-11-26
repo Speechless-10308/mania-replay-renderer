@@ -1,3 +1,8 @@
+import {
+  failureFallTime,
+  resultsTransitionTime,
+} from "./results-transition.js";
+
 export const formats = {
   avc: { label: "H.264", extension: "mp4", mime: "video/mp4" },
   hevc: { label: "H.265", extension: "mp4", mime: "video/mp4" },
@@ -58,12 +63,20 @@ export function readVideoSettings(fields, range) {
   if (!(keyframe >= 0.5 && keyframe <= 10))
     throw new Error("关键帧间隔需在 0.5–10 秒之间。");
   const codecs = fields.codec === "auto" ? preset.codecs : [fields.codec];
-  const rate = range.rate;
+  const originalSpeed = fields.originalSpeed === "on";
+  const rate = originalSpeed ? 1 : range.rate;
   const gameplayFrames = Math.max(
     1,
     Math.ceil(((end - start) * fps) / (1000 * rate) - 1e-8),
   );
-  const totalFrames = gameplayFrames + Math.round(results * fps);
+  const resultFrames = Math.round(results * fps);
+  const failureFrames =
+    end === range.failureTime ? Math.ceil((failureFallTime * fps) / 1000) : 0;
+  const transitionFrames = resultFrames
+    ? Math.ceil((resultsTransitionTime * fps) / 1000)
+    : 0;
+  const totalFrames =
+    gameplayFrames + failureFrames + transitionFrames + resultFrames;
   return {
     width,
     height,
@@ -74,9 +87,14 @@ export function readVideoSettings(fields, range) {
     start,
     end,
     rate,
+    originalSpeed,
+    fullFlashlightView: fields.fullFlashlightView === "on",
     totalFrames,
     gameplayFrames,
+    failureFrames,
+    resultFrames,
     audio: fields.audio === "on",
+    sounds: fields.sounds === "on",
     hud: fields.hud === "on",
     bitrateMode: fields.bitrateMode === "constant" ? "constant" : "variable",
   };

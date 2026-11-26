@@ -1,4 +1,8 @@
 export const SCORE_V2 = 1 << 29;
+export const HIDDEN = 1 << 3;
+export const NIGHTCORE = 1 << 9;
+export const FLASHLIGHT = 1 << 10;
+export const FADE_IN = 1 << 20;
 export const MODS = [
   [0, "NF"],
   [1, "EZ"],
@@ -118,6 +122,7 @@ export function parseFrames(source) {
   let time = 0;
   let seed = null;
   let previousKeys = 0;
+  let effectiveScrollSpeed;
   for (const line of source.split(",")) {
     if (!line) continue;
     const fields = line.split("|");
@@ -138,6 +143,10 @@ export function parseFrames(source) {
       (frames.length && time < frames[frames.length - 1].time)
     )
       continue;
+    if (effectiveScrollSpeed === undefined) {
+      const speed = Number(fields[2]);
+      if (Number.isFinite(speed) && speed > 0) effectiveScrollSpeed = speed;
+    }
     if (frames.length === 0 || keys !== previousKeys) {
       frames.push({ time, keys });
       previousKeys = keys;
@@ -148,6 +157,7 @@ export function parseFrames(source) {
     frames,
     judgementFrames,
     seed,
+    effectiveScrollSpeed,
     endTime: Math.max(time, frames[frames.length - 1].time),
   };
 }

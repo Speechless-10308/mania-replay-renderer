@@ -1,8 +1,8 @@
-import { upperBound } from "./format.js";
+import { NIGHTCORE, upperBound } from "./format.js";
 import { judgeStable } from "./stable-judgement.js";
 
 export function trackRate(mods) {
-  if (mods & ((1 << 6) | (1 << 9))) return 1.5;
+  if (mods & ((1 << 6) | NIGHTCORE)) return 1.5;
   return mods & (1 << 8) ? 0.75 : 1;
 }
 
@@ -26,20 +26,32 @@ function laneInputs(frames, keys) {
 
 export function simulate(
   map,
-  { frames, judgementFrames = frames, mods, life },
+  { frames, judgementFrames = frames, mods, life = [] },
 ) {
+  // A zero followed by another life sample is not a recorded stop.
+  const lastLife = life[life.length - 1];
+  const failureTime = !(mods & 1) && lastLife?.[1] <= 0 ? lastLife[0] : null;
   const mirror = Boolean(mods & (1 << 30));
   const notes = map.notes.map((note) => ({
     ...note,
     column: mirror ? map.keys - 1 - note.column : note.column,
   }));
-  const inputs = laneInputs(frames, map.keys);
+  const inputs = laneInputs(
+    failureTime === null
+      ? frames
+      : frames.slice(
+          0,
+          upperBound(frames, failureTime, (frame) => frame.time),
+        ),
+    map.keys,
+  );
   const { events, counts, maxCombo } = judgeStable(
     notes,
     judgementFrames,
     map.keys,
     map.od,
     mods,
+    failureTime ?? Infinity,
   );
   const hits = events.filter((event) => event.type === "hit");
   return {
@@ -49,7 +61,9 @@ export function simulate(
     hits,
     counts,
     maxCombo,
+    failureTime,
     at(time) {
+      if (failureTime !== null) time = Math.min(time, failureTime);
       const state = events[upperBound(events, time, (event) => event.time) - 1];
       const hitIndex = upperBound(hits, time, (event) => event.time);
       const keys = frames[upperBound(frames, time, (frame) => frame.time) - 1];

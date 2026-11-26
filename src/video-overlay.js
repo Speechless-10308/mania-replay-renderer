@@ -1,8 +1,17 @@
 import { texture } from "./graphics.js";
 import { accuracy, grade, SCORE_V2 } from "./format.js";
 import { plotHitErrorMeter } from "./hit-error-meter.js";
-import { numberGlyphs } from "./skin-display.js";
+import { numberGlyphs, rankBadge } from "./skin-display.js";
 import { HIT_COLOR, HIT_LABEL, HEIGHT } from "./renderer.js";
+import {
+  rankingAccuracy,
+  rankingCombo,
+  rankingHitOrder,
+  rankingHitPosition,
+  rankingNumberOptions,
+  rankingNumberOrigin,
+  rankingScore,
+} from "./ranking-layout.js";
 
 const scale = HEIGHT / 1080;
 const font = '"Replay Aller", "Segoe UI", sans-serif';
@@ -39,8 +48,11 @@ function drawLabel(
 function resultScreen(snapshot, numbers, image, bar) {
   const { model, skin, result } = snapshot;
   const { simulation, replay } = model;
-  const values = simulation.at(Infinity);
-  const ranking = grade({ counts: simulation.counts, mods: replay.mods });
+  const failed = simulation.failureTime != null;
+  const score = failed ? replay.score : simulation.at(Infinity).score;
+  const counts = failed ? replay.counts : simulation.counts;
+  const maxCombo = failed ? replay.combo : simulation.maxCombo;
+  const ranking = grade({ counts, mods: replay.mods });
   const layers = [];
   const picture = (
     source,
@@ -102,28 +114,17 @@ function resultScreen(snapshot, numbers, image, bar) {
     label("Results", 26, 286, 91, { color: "#265caa" });
   }
 
-  const drawNumber = (
-    value,
-    x,
-    y,
-    zoom,
-    { align = "left", centerY = false, ...options } = {},
-  ) => {
-    const run = numbers(value, options);
-    const left = align === "center" ? x - (run.width * zoom) / 2 : x;
-    const top = centerY ? y - (run.height * zoom) / 2 : y;
+  const drawNumber = (value, placement) => {
+    const run = numbers(value, rankingNumberOptions(placement));
+    const { x, y } = rankingNumberOrigin(placement, run);
+    const { zoom } = placement;
     for (const item of run.positions)
-      draw(item.glyph, left + item.x * zoom, top + item.y * zoom, zoom);
+      draw(item.glyph, x + item.x * zoom, y + item.y * zoom, zoom);
   };
-  drawNumber(String(values.score).padStart(7, "0"), 494.5, 211.5, 1.8, {
-    align: "center",
-    centerY: true,
-    fixed: true,
-    overlap: -1,
-  });
-  for (const [index, result] of [300, 320, 200, 100, 50, 0].entries()) {
-    const x = (index % 2) * 450;
-    const y = 359 + Math.floor(index / 2) * 135;
+  drawNumber(String(score).padStart(7, "0"), rankingScore);
+  for (const [index, result] of rankingHitOrder.entries()) {
+    const { left: x, top, number } = rankingHitPosition(index);
+    const y = top + 50;
     const icon = skin.results.get(result);
     if (icon)
       draw(
@@ -138,8 +139,10 @@ function resultScreen(snapshot, numbers, image, bar) {
         weight: 600,
         color: HIT_COLOR[result],
       });
-    drawNumber(`${simulation.counts[result] || 0}×`, x + 180, y, 1.56, {
-      centerY: true,
+    drawNumber(`${counts[result] || 0}×`, {
+      ...number,
+      x: x + number.x,
+      y: top + number.y,
     });
   }
   const combo = art("ranking-maxcombo");
@@ -148,16 +151,20 @@ function resultScreen(snapshot, numbers, image, bar) {
   else label("Combo", 11, 675, 69);
   if (acc) draw(acc, 405, 675, size);
   else label("Accuracy", 405, 675, 69);
-  drawNumber(`${simulation.maxCombo}×`, 34, 738, 1.56);
+  drawNumber(`${maxCombo}×`, rankingCombo);
   drawNumber(
-    `${(accuracy(simulation.counts, Boolean(replay.mods & SCORE_V2)) * 100).toFixed(2)}%`,
-    435,
-    728,
-    1.56,
+    `${(accuracy(counts, Boolean(replay.mods & SCORE_V2)) * 100).toFixed(2)}%`,
+    rankingAccuracy,
   );
 
-  const badge = skin.badges.get(ranking);
-  if (badge) draw(badge, 1651 - (badge.width * size) / 2, 157, size);
+  const badge = rankBadge(skin, ranking, replay.mods);
+  if (badge)
+    draw(
+      badge,
+      1651 - (badge.width * size) / 2,
+      451 - (badge.height * size) / 2,
+      size,
+    );
   else
     label(ranking, 1651, 157, 570, {
       align: "center",
@@ -232,17 +239,22 @@ export function createVideoOverlay(renderer, snapshot, settings) {
     ctx.fill();
   });
   const rings = new Map();
-  const mods = skin.modSprites.map(
-    ([label, sprite]) =>
+  const mods = skin.modSprites.map(([label, sprite]) => ({
+    opacity:
+      (label === "FL" && settings.fullFlashlightView) ||
+      (["DT", "NC", "HT"].includes(label) && settings.originalSpeed)
+        ? 0.4
+        : 1,
+    sprite:
       sprite?.image ||
       texture(94, 94, (ctx) => {
         ctx.fillStyle = "#252525";
         ctx.fillRect(0, 0, 94, 94);
         drawLabel(ctx, label, 47, 35, 20, { align: "center" });
       }),
-  );
+  }));
   const result =
-    settings.totalFrames > settings.gameplayFrames
+    (settings.resultFrames ?? settings.totalFrames > settings.gameplayFrames)
       ? resultScreen(snapshot, numbers, image, bar)
       : null;
   const { stage } = snapshot.model.assets;
@@ -267,7 +279,7 @@ export function createVideoOverlay(renderer, snapshot, settings) {
       const live = model.effects.numbersAt(time);
       const score = numbers(String(live.score).padStart(8, "0"), {
         fixed: true,
-        overlap: 0,
+        overlap: profile === "lazer" ? 0 : undefined,
       });
       numbersAt(score, 1909 - score.width * 1.25, 0, 1.25);
       const acc = numbers(`${(live.accuracy * 100).toFixed(2)}%`);
@@ -317,8 +329,8 @@ export function createVideoOverlay(renderer, snapshot, settings) {
         rings.set(progress, ring);
       }
       image(ring, accX - 29 - 53, rowY + (rowHeight - 60) / 2, 60, 60);
-      mods.forEach((sprite, index) =>
-        image(sprite, 1806 - index * 99, 164, 94, 94),
+      mods.forEach(({ sprite, opacity }, index) =>
+        image(sprite, 1806 - index * 99, 164, 94, 94, opacity),
       );
 
       if (lifeBackground) life(lifeBackground, lifeX, 1);
@@ -341,13 +353,15 @@ export function createVideoOverlay(renderer, snapshot, settings) {
         state.hitIndex,
         time,
         model.effects.rate,
+        model.hitErrorArrowAt(time),
         (x, y, w, h, ...options) => bar(x + 654, y + 1022, w, h, ...options),
         (x) => image(arrow, x + 639, 1030, 30, 14),
       );
     },
-    results() {
+    results(black = 0) {
       surface.begin();
       result();
+      if (black > 0) bar(0, 0, 1920, 1080, "#000", black);
       surface.end();
     },
   };

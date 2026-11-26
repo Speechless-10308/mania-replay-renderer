@@ -38,15 +38,16 @@ function tapResult(error, windows) {
   return index < 0 ? 0 : JUDGEMENTS[index];
 }
 
-function combinedHoldResult(note, now, windows) {
+function combinedHoldResult(note, tailError, windows) {
   const [perfect, great, good, ok, meh] = windows;
   const headError =
     note.press < note.time - meh
       ? Math.abs(note.end - 1 - note.time)
       : Math.abs(note.press - note.time);
-  const tailError = Math.abs((note.held ? now : note.release) - note.end);
   const combined = headError + tailError;
-  if (tailError > meh) return 0;
+  // Stable checks the 50 window for a recorded release. An automatic
+  // judgement while still held uses the elapsed tail error in the combined grade.
+  if (!note.held && tailError > meh) return 0;
   const index = [perfect * 1.2, great * 1.1, good, ok].findIndex(
     (limit, i) =>
       headError <= limit &&
@@ -75,7 +76,7 @@ function closeSpan(note, now) {
   if (span && span[1] === Infinity) span[1] = now;
 }
 
-export function judgeStable(notes, frames, keys, od, mods) {
+export function judgeStable(notes, frames, keys, od, mods, end = Infinity) {
   const v2 = Boolean(mods & SCORE_V2);
   const windows = stableHitWindows(od, mods);
   const [, , , ok, meh, early] = windows;
@@ -151,7 +152,7 @@ export function judgeStable(notes, frames, keys, od, mods) {
     const error = (v2 || !note.held ? note.release : now) - note.end;
     let result = v2
       ? tapResult(Math.fround(Math.fround(Math.abs(error)) / 1.5), windows)
-      : combinedHoldResult(note, now, windows);
+      : combinedHoldResult(note, Math.abs(error), windows);
     if (v2 && (note.broken || !note.headJudged)) result = Math.min(50, result);
     note.judged = true;
     closeSpan(note, now);
@@ -252,8 +253,12 @@ export function judgeStable(notes, frames, keys, od, mods) {
   }
 
   const keyMask = (1 << keys) - 1;
-  for (const { time, keys: mask } of frames) update(time, mask & keyMask);
-  const lastFrame = frames.length ? frames[frames.length - 1].time : -Infinity;
+  let lastFrame = -Infinity;
+  for (const { time, keys: mask } of frames) {
+    if (time > end) continue;
+    update(time, mask & keyMask);
+    lastFrame = time;
+  }
   const remaining = objects
     .filter((note) => !note.judged)
     .map((note) => ({
@@ -266,10 +271,12 @@ export function judgeStable(notes, frames, keys, od, mods) {
     }))
     .sort((a, b) => a.deadline - b.deadline);
   for (const { note, deadline } of remaining) {
+    if (deadline > end) break;
     if (v2 && note.hold) judgeHead(note, deadline);
     resolve(note, deadline);
   }
 
+  // A failed run still earns points against the full beatmap.
   const { counts, maxCombo } = scoreStableJudgements(events, objects, mods, v2);
   objects.forEach(({ removeAt, spans }, index) =>
     Object.assign(notes[index], { removeAt, spans }),

@@ -25,6 +25,7 @@
 }
 .sprite-value canvas {
   display: block;
+  margin-left: calc(var(--sprite-left, 0) * var(--sprite-scale) * 1px);
   width: calc(var(--sprite-width) * var(--sprite-scale) * 1px);
   height: auto;
 }
@@ -88,7 +89,7 @@
   flex-direction: row-reverse;
   gap: 5px;
 }
-.mod-icons > span {
+.mod-icons > :is(span, button) {
   display: grid;
   width: 94px;
   height: 94px;
@@ -98,9 +99,22 @@
     300 20px/1 "Replay Aller",
     sans-serif;
 }
-.mod-icons > span:not(:has(canvas)) {
+.mod-icons > :is(span, button):not(:has(canvas)) {
   background: linear-gradient(#3a3a3a, #101010);
   border-radius: 4px;
+}
+.mod-icons > button {
+  pointer-events: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  white-space: normal;
+}
+.mod-icons > button:hover:not(:disabled) {
+  background: #fff1;
+}
+.mod-icons > button[aria-pressed="false"] {
+  opacity: 0.4;
 }
 .mod-icons canvas {
   display: block;
@@ -253,8 +267,10 @@
 }
 .ranking-grade canvas {
   display: block;
-  align-self: start;
-  justify-self: center;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   width: calc(var(--sprite-width) * 1.40625px);
   height: auto;
 }
@@ -303,19 +319,17 @@
 }
 .ranking-score {
   position: absolute;
-  top: 159px;
-  left: 267px;
-  width: 455px;
-  height: 105px;
-  display: grid;
-  place-items: center;
+  inset: 0;
   margin: 0;
 }
 .ranking-score strong {
-  --sprite-scale: 1.8;
+  position: absolute;
   font:
     500 82px/1 "Replay Aller",
     sans-serif;
+}
+.ranking-score strong:not(:has(canvas)) {
+  transform: translate(-50%, -50%);
 }
 .result-hits {
   position: absolute;
@@ -323,12 +337,10 @@
 }
 .result-hits > div {
   position: absolute;
-  left: var(--result-column);
-  top: var(--result-row);
   width: 418px;
   height: 100px;
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
+  grid-template-columns: 180px;
   align-items: center;
 }
 .result-hits .hit-icon {
@@ -347,7 +359,7 @@
 .result-hits strong,
 .ranking-combo,
 .ranking-accuracy {
-  --sprite-scale: 1.56;
+  position: absolute;
   font:
     500 70px/1 "Replay Aller",
     sans-serif;
@@ -369,19 +381,6 @@
   top: 675px;
   width: 270px;
 }
-.ranking-combo,
-.ranking-accuracy {
-  position: absolute;
-  top: 738px;
-}
-.ranking-combo {
-  left: 34px;
-}
-.ranking-accuracy {
-  top: 728px;
-  left: 435px;
-}
-
 .ranking-graph {
   position: absolute;
   left: 360px;
@@ -456,6 +455,23 @@
   position: absolute;
   top: 19px;
   left: 54px;
+}
+.results .ranking-back.skinned-back {
+  top: auto;
+  bottom: 0;
+  width: calc(var(--back-width) * 1.40625px);
+  height: calc(var(--back-height) * 1.40625px);
+  background: transparent;
+  clip-path: none;
+}
+.ranking-back.skinned-back canvas {
+  top: auto;
+  bottom: 0;
+  width: calc(var(--sprite-width) * 1.40625px);
+  clip-path: none;
+}
+.ranking-back.skinned-back .back-label {
+  display: none;
 }
 .result-source {
   position: absolute;

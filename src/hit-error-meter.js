@@ -1,5 +1,31 @@
+import { upperBound } from "./format.js";
+
 const colors = ["#32bce7", "#57e313", "#daae46"];
 const history = 4200;
+
+export function prepareHitErrorArrow(hits, maxError, rate) {
+  const duration = 800 * rate;
+  const transitions = [];
+  const position = ({ time: start, from, target }, time) => {
+    const remaining = 1 - Math.min(1, (time - start) / duration);
+    return target + (from - target) * remaining ** 2;
+  };
+  // A new hit retargets the arrow from its current position.
+  for (const { time, result, error } of hits) {
+    if (result === 0 || !Number.isFinite(error)) continue;
+    const previous = transitions[transitions.length - 1];
+    const offset = Math.max(-maxError, Math.min(maxError, error));
+    transitions.push({
+      time,
+      from: previous ? position(previous, time) : 0,
+      target: (previous ? previous.target : 0) * 0.8 + offset * 0.2,
+    });
+  }
+  return (time) => {
+    const index = upperBound(transitions, time, (point) => point.time) - 1;
+    return index < 0 ? null : position(transitions[index], time);
+  };
+}
 
 export function plotHitErrorMeter(
   width,
@@ -9,6 +35,7 @@ export function plotHitErrorMeter(
   index,
   time,
   rate,
+  arrowOffset,
   bar,
   arrow,
 ) {
@@ -28,16 +55,14 @@ export function plotHitErrorMeter(
       false,
     );
   }
+  bar(center - 3.5, 0, 7, height, "#fff", 1, false);
 
   const oldest = time - history * rate;
   let first = index;
   while (first > 0 && hits[first - 1].time >= oldest) first--;
-  let mean = 0;
-  let showArrow = false;
   for (let i = first; i < index; i++) {
     const hit = hits[i];
     if (hit.result === 0 || !Number.isFinite(hit.error)) continue;
-    showArrow = true;
     const absolute = Math.abs(hit.error);
     if (absolute > meh) continue;
     const age = (time - hit.time) / rate;
@@ -51,12 +76,19 @@ export function plotHitErrorMeter(
       0.8 * (1 - age / history),
       true,
     );
-    mean = mean * 0.93 + hit.error * 0.07;
   }
-  if (showArrow) arrow(center + mean * pixelsPerMillisecond);
+  if (arrowOffset !== null) arrow(center + arrowOffset * pixelsPerMillisecond);
 }
 
-export function drawHitErrorMeter(ctx, windows, hits, index, time, rate) {
+export function drawHitErrorMeter(
+  ctx,
+  windows,
+  hits,
+  index,
+  time,
+  rate,
+  arrowOffset,
+) {
   const { width, height } = ctx.canvas;
   ctx.clearRect(0, 0, width, height);
   plotHitErrorMeter(
@@ -67,6 +99,7 @@ export function drawHitErrorMeter(ctx, windows, hits, index, time, rate) {
     index,
     time,
     rate,
+    arrowOffset,
     (x, y, w, h, color, opacity, additive) => {
       ctx.globalCompositeOperation = additive ? "lighter" : "source-over";
       ctx.globalAlpha = opacity;

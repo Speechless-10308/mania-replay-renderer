@@ -1,7 +1,10 @@
 import { makeSurface, texture } from "./graphics.js";
-import { upperBound } from "./format.js";
+import { FADE_IN, FLASHLIGHT, HIDDEN, upperBound } from "./format.js";
 import { makeScrollMap } from "./beatmap.js";
 import { BURST_LIFETIME, clamp01, judgementPose } from "./replay-effects.js";
+import { failureFallTime } from "./results-transition.js";
+import { stableScrollSpeed } from "./scroll-speed.js";
+import { StageAnimation } from "./stage-animation.js";
 
 export const WIDTH = (480 * 16) / 9;
 export const HEIGHT = 480;
@@ -29,6 +32,65 @@ function frameAt(frames, elapsed, fps = 60) {
   ];
 }
 
+function coverTimeline(events, rate) {
+  // Stable's cover spans 160–400 px at reference height 768. It gains size
+  // immediately and loses two reference pixels per 60 Hz frame.
+  const shrink = 0.12 / (1.6 * rate);
+  const points = [{ time: -Infinity, size: 100, target: 100 }];
+  for (const { time, combo } of events) {
+    const previous = points[points.length - 1];
+    const target = Math.min(400, 160 + Math.floor(combo / 2)) / 1.6;
+    if (target === previous.target) continue;
+    const size = Math.max(
+      target,
+      previous.target,
+      previous.size - (time - previous.time) * shrink,
+    );
+    points.push({ time, size, target });
+  }
+  return { points, shrink };
+}
+
+function fallingPlayfield(surface, stage, elapsed) {
+  const progress = clamp01(elapsed / failureFallTime);
+  const opacity = 1 - progress ** 2;
+  const hit = stage.upsideDown ? HEIGHT - stage.hit : stage.hit;
+  const lanes = stage.columns.map(({ left, width }, index, columns) => {
+    const side = (index + 0.5) / columns.length - 0.5;
+    const rotation = (side * 1.25 + (index % 2 ? 0.15 : -0.15)) * progress;
+    return {
+      right: left + width,
+      center: left + width / 2,
+      x: side * 120 * progress,
+      y: (480 - 140 * Math.abs(side)) * progress ** 2,
+      rotation,
+      sin: Math.sin(rotation),
+      cos: Math.cos(rotation),
+    };
+  });
+  return {
+    draw(image, x, y, w, h, alpha = 1, additive, flip, transform) {
+      const centerX = x + w / 2;
+      const centerY = y + h / 2;
+      const lane =
+        lanes.find((lane) => centerX < lane.right) || lanes[lanes.length - 1];
+      const dx = centerX - lane.center;
+      const dy = centerY - hit;
+      surface.draw(
+        image,
+        lane.center + dx * lane.cos - dy * lane.sin + lane.x - w / 2,
+        hit + dx * lane.sin + dy * lane.cos + lane.y - h / 2,
+        w,
+        h,
+        alpha * opacity,
+        additive,
+        flip,
+        { ...transform, rotation: (transform?.rotation || 0) + lane.rotation },
+      );
+    },
+  };
+}
+
 export class ReplayRenderer {
   constructor(canvas, { surface, gpuOnly = false } = {}) {
     this.canvas = canvas;
@@ -37,22 +99,15 @@ export class ReplayRenderer {
       this.surface.backend || (this.surface.gl ? "WebGL" : "Canvas 2D");
     this.colors = new Map();
     this.bodyTiles = new WeakMap();
-    this.scrollSpeed = 0.98;
-    this.glow = texture(128, 128, (ctx) => {
-      const gradient = ctx.createRadialGradient(64, 64, 1, 64, 64, 64);
-      gradient.addColorStop(0, "#ffffffed");
-      gradient.addColorStop(0.25, "#d8efffa3");
-      gradient.addColorStop(1, "#d8efff00");
-      ctx.fillStyle = gradient;
-      ctx.fillRect(0, 0, 128, 128);
-    });
+    this.scrollSpeed = null;
+    this.fullFlashlightView = false;
   }
 
   async prepare(skin, keys) {
     const comboPrefix = skin.config.fonts.get("comboprefix") || "score";
     const comboOverlap = Number(skin.config.fonts.get("combooverlap"));
     const [stage, digits, star, burstSprites] = await Promise.all([
-      skin.stage(keys),
+      skin.stage(keys, Math.ceil(WIDTH)),
       Promise.all(
         Array.from({ length: 10 }, async (_, digit) => {
           const sprite = await skin.load(`${comboPrefix}-${digit}`);
@@ -85,6 +140,12 @@ export class ReplayRenderer {
   }
 
   set(model, assets) {
+    this.bottomAnimation?.dispose();
+    this.bottomAnimation = assets?.stage.bottom?.length
+      ? new StageAnimation(assets.stage.bottom, (image) =>
+          this.surface.releaseTexture?.(image),
+        )
+      : null;
     this.surface.clearTextures();
     this.colors.clear();
     this.assets = assets;
@@ -93,13 +154,34 @@ export class ReplayRenderer {
     const scroll = makeScrollMap(model.map);
     let maxEnd = -Infinity;
     this.scroll = scroll;
-    this.notes = model.simulation.notes.map((note) => {
+    this.scrollSettings = stableScrollSpeed(
+      model.replay,
+      scroll.baseBeat,
+      model.effects.rate,
+    );
+    this.cover =
+      model.replay.mods & (HIDDEN | FADE_IN)
+        ? coverTimeline(model.simulation.events, model.effects.rate)
+        : null;
+    this.notes = model.simulation.notes.map((note, order) => {
       const start = scroll.position(note.time);
-      const end = scroll.position(note.end);
-      maxEnd = Math.max(maxEnd, end);
-      return { ...note, start, stop: end, maxEnd };
+      const stop = scroll.position(note.end);
+      return {
+        ...note,
+        start,
+        stop,
+        low: Math.min(start, stop),
+        high: Math.max(start, stop),
+        order,
+      };
     });
+    if (scroll.reverse) this.notes.sort((a, b) => a.low - b.low);
+    for (const note of this.notes) {
+      maxEnd = Math.max(maxEnd, note.high);
+      note.maxEnd = maxEnd;
+    }
     this.bars = scroll.bars.map(scroll.position);
+    if (scroll.reverse) this.bars.sort((a, b) => a - b);
   }
 
   rect(x, y, width, height, color, opacity = 1, additive = false) {
@@ -120,6 +202,67 @@ export class ReplayRenderer {
       height,
       opacity,
       additive,
+    );
+  }
+
+  drawVisibility(time, stage) {
+    if (!this.cover) return;
+    const { map, replay } = this.model;
+    const { points, shrink } = this.cover;
+    const point = points[upperBound(points, time, (item) => item.time) - 1];
+    const cover = Math.max(
+      point.target,
+      point.size - (time - point.time) * shrink,
+    );
+    const breaks = map.breaks || [];
+    const rest = breaks[upperBound(breaks, time, (item) => item.start) - 1];
+    const opacity = !rest
+      ? clamp01((time - map.first + 2200) / 625)
+      : time < rest.end
+        ? clamp01(1 - (time - rest.start) / 1000)
+        : clamp01((time - rest.end) / 625);
+    const hidden = Boolean(replay.mods & HIDDEN);
+    const feather = 20;
+    const edge = hidden ? stage.hit - cover - feather : cover + feather;
+    this.drawCover(
+      stage.start,
+      stage.end - stage.start,
+      edge,
+      feather,
+      hidden,
+      opacity,
+      stage.upsideDown,
+    );
+  }
+
+  drawCover(x, width, edge, feather, below, opacity, upsideDown = false) {
+    if (opacity <= 0) return;
+    if (!this.coverGradient) {
+      this.coverGradient = texture(1, 128, (ctx) => {
+        const gradient = ctx.createLinearGradient(0, 0, 0, 128);
+        gradient.addColorStop(0, "#000");
+        gradient.addColorStop(1, "#0000");
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, 1, 128);
+      });
+    }
+    if (upsideDown) {
+      edge = HEIGHT - edge;
+      below = !below;
+    }
+    const solid = below ? edge + feather : edge - feather;
+    const height = below ? HEIGHT - solid : solid;
+    if (height > 0)
+      this.rect(x, below ? solid : 0, width, height, "#000", opacity);
+    this.surface.draw(
+      this.coverGradient,
+      x,
+      below ? edge : solid,
+      width,
+      feather,
+      opacity,
+      false,
+      below,
     );
   }
 
@@ -158,10 +301,11 @@ export class ReplayRenderer {
     );
   }
 
-  drawKeys(stage, keys) {
+  drawKeys(stage, keys, keyAges) {
     const { surface } = this;
     for (const [i, column] of stage.columns.entries()) {
-      const pressed = Boolean(keys & (1 << i));
+      // Stable switches back to the idle receptor 80 chart ms after release.
+      const pressed = Boolean(keys & (1 << i)) || keyAges?.[i] < 80;
       const sprite = pressed ? column.pressed || column.key : column.key;
       const height = sprite ? sprite.height / 1.6 : HEIGHT - stage.hit;
       const y = stage.upsideDown ? 0 : HEIGHT - height;
@@ -282,20 +426,12 @@ export class ReplayRenderer {
     }
   }
 
-  drawNote(note, column, stage, time, location) {
+  drawNote(note, column, stage, time, location, speed) {
     const hold = note.end > note.time;
     const span = note.spans.find(([start, end]) => time >= start && time < end);
-    const head = span
-      ? stage.hit
-      : stage.hit - (note.start - location) * this.scrollSpeed;
-    const tail = stage.hit - (note.stop - location) * this.scrollSpeed;
+    const head = span ? stage.hit : stage.hit - (note.start - location) * speed;
+    const tail = stage.hit - (note.stop - location) * speed;
     const screen = (value) => (stage.upsideDown ? HEIGHT - value : value);
-    const opacity =
-      this.model.replay.mods & (1 << 3)
-        ? Math.max(0.04, Math.min(1, (stage.hit - head) / 125))
-        : this.model.replay.mods & (1 << 20)
-          ? Math.max(0, Math.min(1, (head - stage.hit + 125) / 85))
-          : 1;
     const noteHeight = (sprite) =>
       sprite ? (stage.noteHeightScale * sprite.height) / sprite.width : 6.2;
     const drawHead = (position, sprite, flipped) => {
@@ -308,37 +444,24 @@ export class ReplayRenderer {
           y,
           column.width,
           height,
-          opacity,
+          1,
           false,
           flipped,
         );
       else {
-        this.rect(
-          column.left + 1,
-          y,
-          column.width - 2,
-          height,
-          column.tint,
-          opacity,
-        );
-        this.rect(
-          column.left + 2,
-          y,
-          column.width - 4,
-          1,
-          "#ffffff",
-          opacity * 0.72,
-        );
+        this.rect(column.left + 1, y, column.width - 2, height, column.tint);
+        this.rect(column.left + 2, y, column.width - 4, 1, "#ffffff", 0.72);
       }
     };
     const headSprite = frameAt(hold ? column.head : column.note, time);
-    if (hold && tail < head) {
+    const reversedHold = note.stop < note.start;
+    if (hold && (reversedHold ? tail > head : tail < head)) {
       // The body attaches to the centre of the head art, including its transparent padding.
       const inset = noteHeight(headSprite) / 2;
       const y = Math.min(screen(head - inset), screen(tail - inset));
-      const height = head - tail;
+      const height = Math.abs(head - tail);
       const body = frameAt(column.body, span ? time - span[0] : 0, 1000 / 30);
-      if (body) this.drawBody(body, column, stage, y, y + height, opacity);
+      if (body) this.drawBody(body, column, stage, y, y + height, 1);
       else
         this.rect(
           column.left + column.width * 0.16,
@@ -346,12 +469,12 @@ export class ReplayRenderer {
           column.width * 0.68,
           height,
           column.tint,
-          opacity * (span ? 0.8 : 0.46),
+          span ? 0.8 : 0.46,
         );
       drawHead(
         tail,
         frameAt(column.tail, time),
-        !stage.upsideDown || !column.flipTail,
+        (!stage.upsideDown || !column.flipTail) !== reversedHold,
       );
     }
     drawHead(
@@ -428,13 +551,36 @@ export class ReplayRenderer {
     }
   }
 
-  render(time, state, drawOverlay) {
+  render(time, state, drawOverlay, fall = null) {
     const { surface } = this;
     surface.begin();
-    if (!this.model || !this.assets) {
-      surface.end();
-      return;
+    if (this.model && this.assets) {
+      if (fall === null || fall <= 0) this.drawPlayfield(time, state);
+      else if (fall < failureFallTime) {
+        this.surface = fallingPlayfield(surface, this.assets.stage, fall);
+        try {
+          this.drawPlayfield(time, state);
+        } finally {
+          this.surface = surface;
+        }
+      }
+      if (
+        this.model.replay.mods & FLASHLIGHT &&
+        (fall === null || fall < failureFallTime)
+      ) {
+        const opacity = this.fullFlashlightView ? 0.4 : 1;
+        // The stable mania band is fixed in screen space, with a linear fade
+        // on each side of the centre (about 108 px each at 1080p).
+        this.drawCover(0, WIDTH, 231, 48, false, opacity);
+        this.drawCover(0, WIDTH, 231, 48, true, opacity);
+      }
+      if (drawOverlay) drawOverlay(time, state);
     }
+    surface.end();
+  }
+
+  drawPlayfield(time, state) {
+    const { surface } = this;
     const { stage, digits, comboOverlap, comboScale } = this.assets;
     const { simulation, effects } = this.model;
     const width = stage.end - stage.start;
@@ -442,9 +588,13 @@ export class ReplayRenderer {
     const hit = stage.upsideDown ? HEIGHT - stage.hit : stage.hit;
     const visualY = (value) => (stage.upsideDown ? HEIGHT - value : value);
     const position = this.scroll.position(time);
-    const windowBefore =
-      position - (HEIGHT - stage.hit + 25) / this.scrollSpeed;
-    const windowAfter = position + (stage.hit + 25) / this.scrollSpeed;
+    const { recordedScale, scalePerStep } = this.scrollSettings;
+    const speed =
+      this.scrollSpeed === null
+        ? recordedScale
+        : this.scrollSpeed * scalePerStep;
+    const windowBefore = position - (HEIGHT - stage.hit + 25) / speed;
+    const windowAfter = position + (stage.hit + 25) / speed;
     this.drawComboBursts(time, hit);
     this.rect(stage.start, 0, width, HEIGHT, "#000000");
     stage.columns.forEach((column) => {
@@ -470,7 +620,7 @@ export class ReplayRenderer {
       [stage.left, true],
       [stage.right, false],
     ]) {
-      const w = sprite ? (HEIGHT * sprite.width) / sprite.height : 2;
+      const w = sprite ? sprite.width / 1.6 : 2;
       const x = left ? stage.start - w : stage.end;
       if (sprite) surface.draw(sprite.image, x, 0, w, HEIGHT);
       else this.rect(x, 0, w, HEIGHT, "#879db5", 0.6);
@@ -481,9 +631,7 @@ export class ReplayRenderer {
       index < this.bars.length && this.bars[index] <= windowAfter;
       index++
     ) {
-      const y = visualY(
-        stage.hit - (this.bars[index] - position) * this.scrollSpeed,
-      );
+      const y = visualY(stage.hit - (this.bars[index] - position) * speed);
       this.rect(stage.start, y, width, stage.lineWidth, stage.barline, 0.7);
     }
     const keyAges = simulation.inputs.map((input) => {
@@ -495,7 +643,7 @@ export class ReplayRenderer {
       const age = keyAges[index];
       if (!held && age >= 130) return;
       const light = frameAt(stage.stageLight, age, stage.stageLightFrameRate);
-      if (!light) return;
+      if (!light?.image) return;
       const height = light.height / 1.6;
       surface.draw(
         light.image,
@@ -509,16 +657,16 @@ export class ReplayRenderer {
         { tint: column.glow || undefined },
       );
     });
-    if (stage.keysUnderNotes) this.drawKeys(stage, state.keys);
+    if (stage.keysUnderNotes) this.drawKeys(stage, state.keys, keyAges);
     if (stage.hint) {
-      const height = (width * stage.hint.height) / stage.hint.width;
+      const height = stage.hint.height * 0.9;
       surface.draw(
         stage.hint.image,
         stage.start,
         hit - height / 2,
         width,
         height,
-        1,
+        0.9,
         false,
         stage.upsideDown,
       );
@@ -526,51 +674,68 @@ export class ReplayRenderer {
     if (stage.judgementLine)
       this.rect(stage.start, hit, width, 1, stage.hitLine);
     const first = upperBound(this.notes, windowBefore, (note) => note.maxEnd);
-    const last = upperBound(this.notes, windowAfter, (note) => note.start);
-    for (let index = last - 1; index >= first; index--) {
-      const note = this.notes[index];
-      if (note.removeAt <= time || note.stop < windowBefore) continue;
-      this.drawNote(note, stage.columns[note.column], stage, time, position);
-    }
-    if (!stage.keysUnderNotes) this.drawKeys(stage, state.keys);
-    const bottom = frameAt(stage.bottom, time);
+    const last = upperBound(this.notes, windowAfter, (note) => note.low);
+    if (this.scroll.reverse) {
+      const visible = this.notes
+        .slice(first, last)
+        .filter((note) => note.removeAt > time && note.high >= windowBefore);
+      visible.sort((a, b) => b.order - a.order);
+      for (const note of visible)
+        this.drawNote(
+          note,
+          stage.columns[note.column],
+          stage,
+          time,
+          position,
+          speed,
+        );
+    } else
+      for (let index = last - 1; index >= first; index--) {
+        const note = this.notes[index];
+        if (note.removeAt <= time || note.high < windowBefore) continue;
+        this.drawNote(
+          note,
+          stage.columns[note.column],
+          stage,
+          time,
+          position,
+          speed,
+        );
+      }
+    this.drawVisibility(time, stage);
+    if (!stage.keysUnderNotes) this.drawKeys(stage, state.keys, keyAges);
+    const bottom = this.bottomAnimation?.frame(time);
     if (bottom) {
-      const width = bottom.width / 1.6;
-      const height = bottom.height / 1.6;
+      // StageBottom uses native SD dimensions in the 480-high playfield.
       surface.draw(
         bottom.image,
-        center - width / 2,
-        stage.upsideDown ? 0 : HEIGHT - height,
-        width,
-        height,
-        1,
-        false,
-        stage.upsideDown,
+        center - bottom.width / 2,
+        stage.upsideDown ? 0 : HEIGHT - bottom.height,
+        bottom.width,
+        bottom.height,
       );
     }
 
     stage.columns.forEach((column, index) => {
       const held = Boolean(state.keys & (1 << index));
       const age = keyAges[index];
+      if (!held && age >= 180) return;
+      const effect = frameAt(held ? stage.lightL : stage.lightN, age);
+      if (!effect?.image) return;
       const centerX = column.left + column.width / 2;
-      if (held || age < 180) {
-        const effect = held
-          ? frameAt(stage.lightL, age)
-          : frameAt(stage.lightN, age);
-        const w = held ? column.holdLightWidth : column.tapLightWidth;
-        const h = effect ? (w * effect.height) / effect.width : w;
-        surface.draw(
-          effect ? effect.image : this.glow,
-          centerX - w / 2,
-          hit - h / 2,
-          w,
-          h,
-          held ? 1 : 0.85 * (1 - age / 180),
-          true,
-          false,
-          { flipX: stage.upsideDown },
-        );
-      }
+      const w = held ? column.holdLightWidth : column.tapLightWidth;
+      const h = (w * effect.height) / effect.width;
+      surface.draw(
+        effect.image,
+        centerX - w / 2,
+        hit - h / 2,
+        w,
+        h,
+        held ? 1 : 0.85 * (1 - age / 180),
+        true,
+        false,
+        { flipX: stage.upsideDown },
+      );
     });
 
     const hitEvent = simulation.hits[state.hitIndex - 1];
@@ -645,7 +810,5 @@ export class ReplayRenderer {
         x += (part.width - comboOverlap) * scaleX;
       });
     }
-    if (drawOverlay) drawOverlay(time, state);
-    surface.end();
   }
 }

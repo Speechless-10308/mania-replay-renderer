@@ -1,19 +1,49 @@
 import "./style.css";
 import "./stable.css";
 import { ReplayClock } from "./clock.js";
+import {
+  failureAudio,
+  failureFallTime,
+  resultsRevealTime,
+  resultsTransitionOpacity,
+  resultsTransitionTime,
+} from "./results-transition.js";
 import { createDiagnostics } from "./diagnostics.js";
 import { setupVideoExport } from "./export-dialog.js";
 import { ReplayRenderer, HIT_COLOR, HIT_LABEL, WIDTH } from "./renderer.js";
-import { accuracy, displayMods, grade, SCORE_V2 } from "./format.js";
+import {
+  accuracy,
+  displayMods,
+  FLASHLIGHT,
+  grade,
+  NIGHTCORE,
+  SCORE_V2,
+} from "./format.js";
 import { acquireBeatmap, loadReplay } from "./load.js";
 import { readBeatmapArchive } from "./beatmap.js";
 import { prepareBeatmapAudio } from "./audio.js";
 import { simulate, trackRate } from "./judgement.js";
 import { stableHitWindows } from "./stable-judgement.js";
 import { prepareReplayEffects } from "./replay-effects.js";
-import { drawHitErrorMeter } from "./hit-error-meter.js";
+import { prepareReplaySounds } from "./replay-sounds.js";
+import { ReplaySoundPlayer } from "./sound-player.js";
+import { drawHitErrorMeter, prepareHitErrorArrow } from "./hit-error-meter.js";
+import { clampScrollSpeed } from "./scroll-speed.js";
+import {
+  rankingAccuracy,
+  rankingCombo,
+  rankingHitOrder,
+  rankingHitPosition,
+  rankingScore,
+} from "./ranking-layout.js";
 import { Skin } from "./skin.js";
-import { loadSkinDisplay, skinBadge, skinNumber } from "./skin-display.js";
+import {
+  loadSkinDisplay,
+  rankBadge,
+  skinBadge,
+  skinNumber,
+  skinRankingNumber,
+} from "./skin-display.js";
 
 const byId = (key) => document.getElementById(key);
 const app = byId("app");
@@ -25,6 +55,10 @@ const controls = {
   play: byId("play"),
   progress: byId("progress"),
   speed: byId("speed"),
+  scroll: byId("scroll"),
+  scrollValue: byId("scroll-value"),
+  fullFlashlightView: byId("full-flashlight-view"),
+  originalSpeed: byId("original-speed"),
   time: byId("time"),
   resultsButton: byId("show-results"),
   welcome: byId("welcome"),
@@ -57,6 +91,10 @@ let current = null;
 let uploaded = null;
 let assetUrls = [];
 let showingResults = false;
+const transitionLayer = byId("results-transition");
+let transitionStart = null;
+let failureAudioActive = false;
+let musicVolume = 1;
 let skinDisplay = null;
 let healthSprite = null;
 let resultDetails = null;
@@ -82,6 +120,23 @@ const diagnostics = createDiagnostics(
   },
 );
 const videoExport = setupVideoExport(diagnostics.log);
+const soundPlayer = new ReplaySoundPlayer(diagnostics.log);
+bindVolume("music-volume", (gain) => {
+  musicVolume = gain;
+  if (!failureAudioActive) audio.volume = gain;
+});
+bindVolume("sound-volume", (gain) => soundPlayer.setVolume(gain));
+
+function bindVolume(id, apply) {
+  const input = byId(id);
+  const readout = byId(`${id}-value`);
+  const update = () => {
+    apply(Number(input.value) / 100);
+    readout.value = `${input.value}%`;
+  };
+  input.addEventListener("input", update);
+  update();
+}
 
 function setDrawer(open) {
   const active = app.classList.contains("theatre");
@@ -132,10 +187,20 @@ function timeLabel(value) {
   return `${value < 0 ? "−" : ""}${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function showResults(show) {
+function showResults(show, duringTransition = false) {
+  if (!duringTransition) {
+    if (!show && (showingResults || transitionStart !== null)) clock.pause();
+    transitionStart = null;
+    transitionLayer.hidden = true;
+    stopFailureAudio();
+  }
   const theatre = Boolean(model) || show;
   const changed =
     showingResults !== show || theatre !== app.classList.contains("theatre");
+  if (showingResults !== show) {
+    soundPlayer.stop();
+    if (show && model?.simulation.failureTime == null) soundPlayer.playResult();
+  }
   showingResults = show;
   app.classList.toggle("theatre", theatre);
   app.classList.toggle("showing-results", show);
@@ -182,7 +247,7 @@ function drawHealthGraph(life) {
 
 function populateResults(replay, map, background) {
   resultDetails = replay;
-  computedResults = true;
+  computedResults = Boolean(model && model.simulation.failureTime === null);
   byId("result-art").style.backgroundImage = background
     ? `url("${background}")`
     : "";
@@ -220,21 +285,29 @@ function updateResultNumbers() {
   skinBadge(
     byId("result-grade"),
     ranking,
-    skinDisplay && skinDisplay.badges.get(ranking),
+    skinDisplay && rankBadge(skinDisplay, ranking, replay.mods),
   );
-  skinNumber(
+  skinRankingNumber(
     byId("result-score"),
     String(score).padStart(7, "0"),
     skinDisplay,
-    { fixed: true, overlap: -1, profile },
+    rankingScore,
+    profile,
   );
-  skinNumber(
+  skinRankingNumber(
     byId("result-accuracy"),
     `${(accuracy(counts, v2) * 100).toFixed(2)}%`,
     skinDisplay,
-    { profile },
+    rankingAccuracy,
+    profile,
   );
-  skinNumber(byId("result-combo"), `${combo}×`, skinDisplay, { profile });
+  skinRankingNumber(
+    byId("result-combo"),
+    `${combo}×`,
+    skinDisplay,
+    rankingCombo,
+    profile,
+  );
   byId("result-recorded").setAttribute("aria-pressed", String(!simulation));
   byId("result-recomputed").setAttribute(
     "aria-pressed",
@@ -247,16 +320,13 @@ function updateResultNumbers() {
   );
   const grid = byId("result-hits");
   grid.textContent = "";
-  const results = [300, 320, 200, 100, 50, 0];
-  for (const [index, result] of results.entries()) {
+  for (const [index, result] of rankingHitOrder.entries()) {
     const cell = document.createElement("div");
     const label = document.createElement("span");
     const count = document.createElement("strong");
-    cell.style.setProperty("--result-column", `${(index % 2) * 450}px`);
-    cell.style.setProperty(
-      "--result-row",
-      `${309 + Math.floor(index / 2) * 135}px`,
-    );
+    const { left, top, number } = rankingHitPosition(index);
+    cell.style.left = `${left}px`;
+    cell.style.top = `${top}px`;
     label.className = "hit-icon";
     count.className = "sprite-value";
     skinBadge(
@@ -265,28 +335,47 @@ function updateResultNumbers() {
       skinDisplay && skinDisplay.results.get(result),
     );
     label.style.color = HIT_COLOR[result];
-    skinNumber(count, `${counts[result] || 0}×`, skinDisplay, { profile });
+    skinRankingNumber(
+      count,
+      `${counts[result] || 0}×`,
+      skinDisplay,
+      number,
+      profile,
+    );
     cell.append(label, count);
     grid.append(cell);
   }
 }
 
-function paint(frameTime) {
+function paint(
+  frameTime,
+  time = Math.min(clock.end, clock.time()),
+  fall = null,
+) {
   if (!model || showingResults) return;
   const paintStart = diagnostics.enabled ? performance.now() : null;
-  const time = Math.min(clock.end, clock.time());
-  if (time >= clock.end && clock.playing) {
-    clock.pause();
-    clock.seek(clock.end);
-    showResults(true);
-  }
+  soundPlayer.update(clock, time);
   const state = model.simulation.at(time);
   const live = model.effects.numbersAt(time);
   const profile = skinProfile.value;
-  renderer.render(time, state);
+  const bottomAnimation = renderer.bottomAnimation;
+  const pending = bottomAnimation?.prepare(time, clock.playing);
+  renderer.render(time, state, null, fall);
+  if (pending && !clock.playing && fall === null)
+    void pending.then((sprite) => {
+      if (
+        sprite &&
+        renderer.bottomAnimation === bottomAnimation &&
+        !showingResults &&
+        !clock.playing &&
+        transitionStart === null &&
+        Math.min(clock.end, clock.time()) === time
+      )
+        renderer.render(time, state);
+    });
   skinNumber(controls.score, String(live.score).padStart(8, "0"), skinDisplay, {
     fixed: true,
-    overlap: 0,
+    overlap: profile === "lazer" ? 0 : undefined,
     profile,
   });
   skinNumber(
@@ -340,19 +429,68 @@ function paint(frameTime) {
       state.hitIndex,
       time,
       model.effects.rate,
+      model.hitErrorArrowAt(time),
     );
     if (frameTime !== undefined) nextOffsetPaint = frameTime + 1000 / 120 - 0.5;
   }
   if (paintStart !== null) diagnostics.frame(performance.now() - paintStart);
 }
 
+function stopFailureAudio() {
+  if (!failureAudioActive) return;
+  failureAudioActive = false;
+  audio.pause();
+  audio.playbackRate = clock.rate;
+  audio.preservesPitch = clock.preservesPitch;
+  audio.volume = musicVolume;
+}
+
 function animationLoop(now) {
-  if (clock.playing) paint(now);
+  if (transitionStart !== null) {
+    let elapsed = now - transitionStart;
+    if (model.simulation.failureTime !== null) {
+      if (elapsed < failureFallTime) {
+        if (failureAudioActive) {
+          const music = failureAudio(elapsed, clock.rate);
+          audio.preservesPitch = false;
+          audio.playbackRate = music.rate;
+          audio.volume = musicVolume * music.gain;
+        }
+        paint(now, clock.end, elapsed);
+      } else {
+        stopFailureAudio();
+        if (elapsed - failureFallTime < resultsRevealTime)
+          paint(now, clock.end, failureFallTime);
+      }
+      elapsed -= failureFallTime;
+    }
+    if (elapsed >= resultsRevealTime && !showingResults)
+      showResults(true, true);
+    transitionLayer.style.opacity = resultsTransitionOpacity(elapsed);
+    if (elapsed >= resultsTransitionTime) {
+      transitionStart = null;
+      transitionLayer.hidden = true;
+    }
+  } else if (clock.playing) {
+    const time = clock.time();
+    if (time >= clock.end) {
+      clock.finish();
+      if (model.simulation.failureTime !== null) {
+        failureAudioActive = !audio.paused;
+        soundPlayer.stop();
+      }
+      paint();
+      transitionStart = now;
+      transitionLayer.style.opacity = 0;
+      transitionLayer.hidden = false;
+    } else paint(now, time);
+  }
   if (diagnostics.enabled) diagnostics.refresh(now, clock.playing);
   requestAnimationFrame(animationLoop);
 }
 
 function resetPlayer() {
+  soundPlayer.set(null);
   model = null;
   skinDisplay = null;
   resultDetails = null;
@@ -376,9 +514,11 @@ function resetPlayer() {
   });
 }
 
-function applySkin(assets, overlay) {
+function applySkin(assets, overlay, sounds) {
   skinDisplay = overlay;
   model.assets = assets;
+  model.sounds = sounds;
+  soundPlayer.set(sounds);
   renderer.set(model, assets);
   controls.hud.style.setProperty(
     "--stage-end",
@@ -392,7 +532,6 @@ function applySkin(assets, overlay) {
     ["ranking-accuracy-label", "ranking-accuracy", "Accuracy"],
     ["ranking-graph-bg", "ranking-graph", ""],
     ["watch-again", "pause-replay", "Watch Replay"],
-    ["ranking-back-art", "menu-back", ""],
     ["life-background", "scorebar-bg", ""],
   ]) {
     const element = byId(id);
@@ -403,6 +542,17 @@ function applySkin(assets, overlay) {
       element.style.width = background ? `${background.width}px` : "";
     }
   }
+  const back = byId("back-to-stage");
+  const { customBack } = overlay;
+  back.classList.toggle("skinned-back", Boolean(customBack));
+  back.setAttribute("aria-label", "返回");
+  back.style.setProperty("--back-width", customBack?.width || 0);
+  back.style.setProperty("--back-height", customBack?.height || 0);
+  skinBadge(
+    byId("ranking-back-art"),
+    "",
+    customBack || overlay.art.get("menu-back"),
+  );
   paintHealth(overlay.health[0]);
   const { cursor } = overlay;
   rankingCursor.dataset.centered = String(Boolean(cursor && cursor.centered));
@@ -413,14 +563,49 @@ function applySkin(assets, overlay) {
     skinBadge(element, "", sprite);
     element.style.width = sprite ? `${sprite.width * 1.40625}px` : "";
   }
-  for (const target of [byId("hud-mod"), byId("result-mod")]) {
+  const hud = byId("hud-mod");
+  for (const target of [hud, byId("result-mod")]) {
     target.textContent = "";
     for (const [label, sprite] of overlay.modSprites) {
-      const badge = document.createElement("span");
+      const option =
+        target === hud &&
+        (label === "FL"
+          ? "fullFlashlightView"
+          : ["DT", "NC", "HT"].includes(label)
+            ? "originalSpeed"
+            : null);
+      const badge = document.createElement(option ? "button" : "span");
       skinBadge(badge, label, sprite);
+      if (option) {
+        badge.type = "button";
+        badge.dataset.modOption = option;
+        const title =
+          option === "fullFlashlightView"
+            ? "切换 FL 视野"
+            : `切换 ${label} 变速`;
+        badge.title = title;
+        badge.setAttribute("aria-label", title);
+        badge.addEventListener("click", () => controls[option].click());
+      }
       target.append(badge);
     }
   }
+  syncModControls();
+}
+
+function syncModControls() {
+  byId("flashlight-option").hidden = !(model.replay.mods & FLASHLIGHT);
+  byId("original-speed-option").hidden = model.effects.rate === 1;
+  for (const button of byId("hud-mod").querySelectorAll("[data-mod-option]"))
+    button.setAttribute(
+      "aria-pressed",
+      String(!controls[button.dataset.modOption].checked),
+    );
+}
+
+function previewRate() {
+  const rate = controls.originalSpeed.checked ? 1 : model.effects.rate;
+  return rate * Number(controls.speed.value);
 }
 
 function paintHealth(sprite) {
@@ -444,36 +629,45 @@ async function installModel(task, archive, source) {
     map.audio || "",
   );
   if (current !== task || task.signal.aborted) return;
-  let assets;
-  let overlay;
-  let revision;
-  do {
-    revision = skinRevision;
-    [assets, overlay] = await Promise.all([
-      renderer.prepare(skin, map.keys),
-      loadSkinDisplay(skin, replay.mods),
-    ]);
-    if (current !== task || task.signal.aborted) return;
-  } while (revision !== skinRevision);
-  if (model) resetPlayer();
   const simulation = simulate(map, replay);
   const rate = trackRate(replay.mods);
   const effects = prepareReplayEffects(simulation, rate, replay.seed);
   const hitWindows = stableHitWindows(map.od, replay.mods);
-  diagnostics.log(
-    "info",
-    titleFor(map),
-    `${map.keys}K · ${simulation.notes.length} 个音符 · ${replay.frames.length} 个输入帧 · ${playableAudio ? playableAudio.type : "无音频"}`,
-  );
-  model = {
+  const nextModel = {
     map,
     replay,
     simulation,
     effects,
     hitWindows,
+    hitErrorArrowAt: prepareHitErrorArrow(simulation.hits, hitWindows[4], rate),
     audio: playableAudio,
+    soundFiles: archive.sounds,
   };
-  applySkin(assets, overlay);
+  let assets;
+  let overlay;
+  let sounds;
+  let revision;
+  do {
+    revision = skinRevision;
+    [assets, overlay, sounds] = await Promise.all([
+      renderer.prepare(skin, map.keys),
+      loadSkinDisplay(skin, replay.mods),
+      prepareReplaySounds(nextModel, skin, diagnostics.log),
+    ]);
+    if (current !== task || task.signal.aborted) return;
+  } while (revision !== skinRevision);
+  if (model) resetPlayer();
+  diagnostics.log(
+    "info",
+    titleFor(map),
+    `${map.keys}K · ${simulation.notes.length} 个音符 · ${replay.frames.length} 个输入帧 · ${playableAudio ? playableAudio.type : "无音乐"} · ${sounds.events.length} 个音效事件`,
+  );
+  model = nextModel;
+  renderer.scrollSpeed = null;
+  renderer.fullFlashlightView = controls.fullFlashlightView.checked = false;
+  controls.originalSpeed.checked = false;
+  applySkin(assets, overlay, sounds);
+  syncScrollControls(renderer.scrollSettings.value);
   const song = resource(playableAudio);
   const background = resource(archive.background, "");
   if (background && typeof Image.prototype.decode === "function") {
@@ -484,8 +678,15 @@ async function installModel(task, archive, source) {
     if (image.naturalWidth) model.background = image;
   }
   const begin = map.first - 2200;
-  const end = Math.max(map.last + 1250, replay.endTime);
-  clock.load(song, begin, end, rate * Number(controls.speed.value));
+  const end =
+    simulation.failureTime ?? Math.max(map.last + 1250, replay.endTime);
+  if (simulation.failureTime !== null)
+    diagnostics.log(
+      "info",
+      "回放失败",
+      `${end} ms · 输入结束于 ${replay.endTime} ms`,
+    );
+  clock.load(song, begin, end, previewRate(), !(replay.mods & NIGHTCORE));
   controls.progress.min = String(begin);
   controls.progress.max = String(end);
   [
@@ -599,12 +800,13 @@ async function setSkin(next, custom) {
   byId("reset-skin").hidden = !custom;
   const activeModel = model;
   if (activeModel) {
-    const [assets, overlay] = await Promise.all([
+    const [assets, overlay, sounds] = await Promise.all([
       renderer.prepare(next, model.map.keys),
       loadSkinDisplay(next, activeModel.replay.mods),
+      prepareReplaySounds(activeModel, next, diagnostics.log),
     ]);
     if (revision !== skinRevision || model !== activeModel) return;
-    applySkin(assets, overlay);
+    applySkin(assets, overlay, sounds);
     updateResultNumbers();
     paint();
   }
@@ -641,6 +843,7 @@ function togglePlay() {
   if (!model) return;
   if (clock.playing) clock.pause();
   else {
+    soundPlayer.enable();
     showResults(false);
     clock.play();
   }
@@ -682,15 +885,25 @@ controls.play.addEventListener("click", togglePlay);
 exportButton.addEventListener("click", () => {
   if (!model || !skinDisplay) return;
   clock.pause();
+  soundPlayer.stop();
   controls.play.textContent = "播放";
   revealControls();
   paint();
   videoExport.open({
     model,
+    musicVolume,
+    soundVolume: soundPlayer.volume,
     skin: skinDisplay,
     profile: skinProfile.value,
     scrollSpeed: renderer.scrollSpeed,
-    range: { begin: clock.begin, end: clock.end, rate: model.effects.rate },
+    fullFlashlightView: renderer.fullFlashlightView,
+    originalSpeed: controls.originalSpeed.checked,
+    range: {
+      begin: clock.begin,
+      end: clock.end,
+      rate: model.effects.rate,
+      failureTime: model.simulation.failureTime,
+    },
     result: {
       title: byId("result-title").textContent,
       creator: byId("result-creator").textContent,
@@ -708,8 +921,21 @@ controls.progress.addEventListener("change", () =>
   diagnostics.log("debug", "定位", `${controls.progress.value} ms`),
 );
 controls.speed.addEventListener("change", () => {
-  clock.setRate(trackRate(model.replay.mods) * Number(controls.speed.value));
+  clock.setRate(previewRate());
   diagnostics.log("debug", "播放倍速", clock.rate);
+});
+controls.originalSpeed.addEventListener("change", () => {
+  if (!model) return;
+  if (controls.originalSpeed.checked) controls.speed.value = "1";
+  clock.setRate(previewRate());
+  syncModControls();
+  paint();
+});
+controls.fullFlashlightView.addEventListener("change", () => {
+  if (!model) return;
+  renderer.fullFlashlightView = controls.fullFlashlightView.checked;
+  syncModControls();
+  paint();
 });
 skinProfile.addEventListener("change", () => {
   diagnostics.log("info", "皮肤兼容", skinProfile.value);
@@ -781,9 +1007,33 @@ byId("watch-again").addEventListener("click", () => {
   clock.seek(clock.begin);
   togglePlay();
 });
-byId("scroll").addEventListener("input", (event) => {
-  renderer.scrollSpeed = Number(event.target.value);
+function syncScrollControls(value) {
+  controls.scroll.value = String(value);
+  controls.scrollValue.value = String(value);
+}
+
+function setScrollSpeed(value) {
+  renderer.scrollSpeed = clampScrollSpeed(value);
+  syncScrollControls(renderer.scrollSpeed);
   paint();
+}
+
+controls.scroll.addEventListener("input", () => {
+  setScrollSpeed(controls.scroll.valueAsNumber);
+});
+controls.scrollValue.addEventListener("input", () => {
+  if (
+    controls.scrollValue.validity.valid &&
+    controls.scrollValue.value !== ""
+  ) {
+    setScrollSpeed(controls.scrollValue.valueAsNumber);
+  }
+});
+controls.scrollValue.addEventListener("change", () => {
+  const value = controls.scrollValue.valueAsNumber;
+  if (Number.isFinite(value)) setScrollSpeed(value);
+  else
+    syncScrollControls(renderer.scrollSpeed ?? renderer.scrollSettings.value);
 });
 byId("fullscreen").addEventListener("click", async () => {
   try {
@@ -886,7 +1136,7 @@ async function loadDefaultAssets() {
         }),
       );
     }
-    if (!selectedCustomSkin) await setSkin(defaultSkin, false);
+    await setSkin(selectedCustomSkin ? skin : defaultSkin, selectedCustomSkin);
   } catch (error) {
     setStatus(`内置皮肤无法载入：${error.message}`, true);
   }

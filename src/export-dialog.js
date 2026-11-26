@@ -1,4 +1,5 @@
 import { checkEncodingSupport, readVideoSettings } from "./export-settings.js";
+import { FLASHLIGHT, NIGHTCORE } from "./format.js";
 
 function durationLabel(seconds) {
   const rounded = Math.round(seconds);
@@ -51,6 +52,10 @@ export function setupVideoExport(log) {
       const plan = await engine.chooseEncoder(
         settings,
         Boolean(snapshot.model.audio),
+        Boolean(
+          snapshot.model.sounds?.events.length ||
+          snapshot.model.sounds?.applause,
+        ),
       );
       if (id !== revision || !dialog.open) return;
       ready = { settings, plan, engine };
@@ -64,8 +69,10 @@ export function setupVideoExport(log) {
         ? ` + ${plan.audioCodec.toUpperCase()}`
         : "";
       const rateNote =
-        plan.audioCodec && settings.rate !== 1
-          ? " · 变速段随回放速率调整音高"
+        plan.audioCodec && settings.audio && settings.rate !== 1
+          ? snapshot.model.replay.mods & NIGHTCORE
+            ? " · NC 升调"
+            : " · 保持原音高"
           : "";
       showStatus(
         `${plan.format.label}${soundtrack} · ${plan.format.extension.toUpperCase()} · ${durationLabel(seconds)} · 预计 ${Math.max(1, targetSize)} MiB${rateNote}`,
@@ -105,6 +112,16 @@ export function setupVideoExport(log) {
     );
     form.elements.namedItem("end").placeholder = String(next.range.end / 1000);
     form.elements.namedItem("audio").disabled = !next.model.audio;
+    form.elements.namedItem("sounds").disabled =
+      !next.model.sounds?.events.length && !next.model.sounds?.applause;
+    const flashlight = form.elements.namedItem("fullFlashlightView");
+    flashlight.disabled = !(next.model.replay.mods & FLASHLIGHT);
+    flashlight.checked = Boolean(next.fullFlashlightView);
+    byId("export-flashlight-option").hidden = flashlight.disabled;
+    const originalSpeed = form.elements.namedItem("originalSpeed");
+    originalSpeed.disabled = next.range.rate === 1;
+    originalSpeed.checked = Boolean(next.originalSpeed);
+    byId("export-original-speed-option").hidden = originalSpeed.disabled;
     progress.hidden = true;
     dialog.showModal();
     schedule(0);

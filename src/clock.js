@@ -5,6 +5,7 @@ export class ReplayClock {
     this.playing = false;
     this.mediaPlaying = false;
     this.rate = 1;
+    this.preservesPitch = true;
     this.position = 0;
     this.begin = 0;
     this.end = 0;
@@ -19,7 +20,7 @@ export class ReplayClock {
     });
   }
 
-  load(url, begin, end, rate) {
+  load(url, begin, end, rate, preservesPitch = true) {
     this.pause();
     this.audio.removeAttribute("src");
     if (url) this.audio.src = url;
@@ -29,7 +30,7 @@ export class ReplayClock {
     this.begin = begin;
     this.end = end;
     this.seek(begin);
-    this.setRate(rate);
+    this.setRate(rate, preservesPitch);
   }
 
   switchToAudio() {
@@ -82,6 +83,13 @@ export class ReplayClock {
     this.audio.pause();
   }
 
+  finish() {
+    this.playing = false;
+    this.mediaPlaying = false;
+    this.position = this.end;
+    this.generation++;
+  }
+
   seek(value) {
     const playing = this.playing;
     this.pause();
@@ -89,10 +97,11 @@ export class ReplayClock {
     if (playing && this.position < this.end) this.play();
   }
 
-  setRate(rate) {
+  setRate(rate, preservesPitch = this.preservesPitch) {
     const position = this.time();
     this.audio.playbackRate = rate;
-    this.audio.preservesPitch = true;
+    this.audio.preservesPitch = preservesPitch;
+    this.preservesPitch = preservesPitch;
     this.rate = rate;
     this.position = position;
     this.epoch = performance.now();
