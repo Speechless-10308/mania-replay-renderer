@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Skin } from "../src/skin.js";
-import { StageAnimation } from "../src/stage-animation.js";
+import { SkinAnimation } from "../src/skin-animation.js";
+import { loadSkinDisplay } from "../src/skin-display.js";
 
 test("stable caps individual lane widths before applying signed column gaps", async () => {
   const skin = new Skin(`[Mania]
@@ -110,7 +111,9 @@ test("StageBottom selects frames beyond 240 and releases retired decodes and tex
   const frames = Array.from({ length: 480 }, (_, id) => async () => ({
     image: { id, close: () => closed.push(id) },
   }));
-  const animation = new StageAnimation(frames, ({ id }) => released.push(id));
+  const animation = new SkinAnimation(frames, {
+    releaseTexture: ({ id }) => released.push(id),
+  });
   await animation.prepare(4500, true);
   assert.equal(animation.frame(4500).image.id, 270);
   const pending = animation.prepare(6500);
@@ -129,4 +132,40 @@ test("StageBottom selects frames beyond 240 and releases retired decodes and tex
   assert.equal(animation.frame(2000), null);
   assert.ok(released.includes(120));
   assert.deepEqual(released, closed);
+});
+
+test("ranking back discovers the full sequence and respects stable animation rates", async () => {
+  const sprite = { image: {}, width: 255, height: 174 };
+  const count = 260;
+  let reads = 0;
+  const files = new Map(
+    Array.from({ length: count }, (_, index) => [
+      `menu-back-${index}@2x`,
+      () => reads++,
+    ]),
+  );
+  for (const [setting, expected] of [
+    ["", count],
+    ["AnimationFramerate: -1", count],
+    ["AnimationFramerate: 24", 24],
+  ]) {
+    const skin = new Skin(`[General]\n${setting}`, files);
+    skin.fallback = new Skin();
+    skin.sprites.set("menu-back-0", sprite);
+    const display = await loadSkinDisplay(skin, 0);
+    const { frames, frameRate } = display.backAnimation;
+    assert.equal(frames.length, count);
+    assert.equal(frameRate, expected);
+    assert.equal(await frames[0](), sprite);
+    const player = new SkinAnimation(frames, { frameRate });
+    assert.equal(player.index((259.5 * 1000) / expected), 259);
+    assert.equal(player.index((260.5 * 1000) / expected), 0);
+  }
+  const staticSkin = new Skin();
+  staticSkin.fallback = new Skin();
+  staticSkin.sprites.set("menu-back", sprite);
+  const display = await loadSkinDisplay(staticSkin, 0);
+  assert.equal(display.customBack, sprite);
+  assert.equal(display.backAnimation, null);
+  assert.equal(reads, 0);
 });

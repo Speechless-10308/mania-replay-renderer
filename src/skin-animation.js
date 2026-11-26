@@ -1,20 +1,24 @@
 const cacheSize = 8;
 
-export class StageAnimation {
-  constructor(frames, releaseTexture) {
+export class SkinAnimation {
+  constructor(frames, { frameRate = 60, releaseTexture } = {}) {
     this.frames = frames;
+    this.frameRate = frameRate;
     this.releaseTexture = releaseTexture;
     this.cache = new Map();
     this.displayed = null;
   }
 
   index(time) {
-    return Math.floor((Math.max(0, time) * 60) / 1000) % this.frames.length;
+    return (
+      Math.floor((Math.max(0, time) * this.frameRate) / 1000) %
+      this.frames.length
+    );
   }
 
   release(sprite) {
     if (!sprite?.image) return;
-    this.releaseTexture(sprite.image);
+    this.releaseTexture?.(sprite.image);
     sprite.image.close?.();
   }
 

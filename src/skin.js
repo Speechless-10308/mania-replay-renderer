@@ -101,7 +101,7 @@ function readImage(blob) {
   }).finally(() => URL.revokeObjectURL(url));
 }
 
-function readStageImage(blob) {
+function readSkinBitmap(blob) {
   return typeof createImageBitmap === "function"
     ? createImageBitmap(blob, { premultiplyAlpha: "premultiply" }).catch(() =>
         readImage(blob),
@@ -249,18 +249,25 @@ export class Skin {
     };
   }
 
-  stageBottom(name) {
+  ownAnimationSources(name) {
     const key = spriteName(name);
     if (key === "none") return [];
     const frames = [];
     for (let i = 0; ; i++) {
-      const read = this.spriteSource(`${key}-${i}`, readStageImage);
+      const read = this.spriteSource(`${key}-${i}`, readSkinBitmap);
       if (!read) break;
       frames.push(read);
     }
     if (frames.length) return frames;
-    const still = this.spriteSource(key, readStageImage);
-    if (still) return [still];
+    const still = this.spriteSource(key, readSkinBitmap);
+    return still ? [still] : [];
+  }
+
+  stageBottom(name) {
+    const key = spriteName(name);
+    if (key === "none") return [];
+    const frames = this.ownAnimationSources(key);
+    if (frames.length) return frames;
     if (key !== "mania-stage-bottom")
       return this.stageBottom("mania-stage-bottom");
     return this.fallback?.stageBottom(key) || [];

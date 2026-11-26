@@ -4,7 +4,7 @@ import { makeScrollMap } from "./beatmap.js";
 import { BURST_LIFETIME, clamp01, judgementPose } from "./replay-effects.js";
 import { failureFallTime } from "./results-transition.js";
 import { stableScrollSpeed } from "./scroll-speed.js";
-import { StageAnimation } from "./stage-animation.js";
+import { SkinAnimation } from "./skin-animation.js";
 
 export const WIDTH = (480 * 16) / 9;
 export const HEIGHT = 480;
@@ -142,9 +142,9 @@ export class ReplayRenderer {
   set(model, assets) {
     this.bottomAnimation?.dispose();
     this.bottomAnimation = assets?.stage.bottom?.length
-      ? new StageAnimation(assets.stage.bottom, (image) =>
-          this.surface.releaseTexture?.(image),
-        )
+      ? new SkinAnimation(assets.stage.bottom, {
+          releaseTexture: (image) => this.surface.releaseTexture?.(image),
+        })
       : null;
     this.surface.clearTextures();
     this.colors.clear();

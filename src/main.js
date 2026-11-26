@@ -37,6 +37,7 @@ import {
   rankingScore,
 } from "./ranking-layout.js";
 import { Skin } from "./skin.js";
+import { SkinAnimation } from "./skin-animation.js";
 import {
   loadSkinDisplay,
   rankBadge,
@@ -75,6 +76,8 @@ const timeRing = byId("hud-time-ring");
 const rankingCursor = byId("ranking-cursor");
 const rankingCursorBody = byId("ranking-cursor-body");
 const rankingCursorMiddle = byId("ranking-cursor-middle");
+const rankingBack = byId("back-to-stage");
+const rankingBackArt = byId("ranking-back-art");
 let renderer = new ReplayRenderer(stage);
 const clock = new ReplayClock(audio, () =>
   setStatus("浏览器无法播放这份音频，画面会继续。", true),
@@ -96,6 +99,10 @@ let transitionStart = null;
 let failureAudioActive = false;
 let musicVolume = 1;
 let skinDisplay = null;
+let backAnimation = null;
+let backAnimationStart = null;
+let backFrameTime = 0;
+let backSprite;
 let healthSprite = null;
 let resultDetails = null;
 let computedResults = false;
@@ -200,6 +207,9 @@ function showResults(show, duringTransition = false) {
   if (showingResults !== show) {
     soundPlayer.stop();
     if (show && model?.simulation.failureTime == null) soundPlayer.playResult();
+    backAnimationStart = null;
+    if (!show) backAnimation?.dispose();
+    else if (backAnimation) paintRankingBack(skinDisplay.customBack);
   }
   showingResults = show;
   app.classList.toggle("theatre", theatre);
@@ -445,6 +455,12 @@ function stopFailureAudio() {
   audio.volume = musicVolume;
 }
 
+function paintRankingBack(sprite) {
+  if (sprite === backSprite) return;
+  backSprite = sprite;
+  skinBadge(rankingBackArt, "", sprite);
+}
+
 function animationLoop(now) {
   if (transitionStart !== null) {
     let elapsed = now - transitionStart;
@@ -485,6 +501,17 @@ function animationLoop(now) {
       transitionLayer.hidden = false;
     } else paint(now, time);
   }
+  if (showingResults && backAnimation) {
+    if (backAnimationStart === null) {
+      backAnimationStart = now;
+      backFrameTime = 0;
+    }
+    // Give decoding a refresh interval even when the display skips skin frames.
+    const sprite = backAnimation.frame(backFrameTime);
+    if (sprite) paintRankingBack(sprite);
+    backFrameTime = now - backAnimationStart;
+    backAnimation.prepare(backFrameTime, true);
+  }
   if (diagnostics.enabled) diagnostics.refresh(now, clock.playing);
   requestAnimationFrame(animationLoop);
 }
@@ -502,6 +529,7 @@ function resetPlayer() {
   controls.time.value = "0:00 / 0:00";
   controls.progress.value = "0";
   showResults(false);
+  backAnimation = null;
   byId("session").hidden = true;
   [
     controls.play,
@@ -542,17 +570,17 @@ function applySkin(assets, overlay, sounds) {
       element.style.width = background ? `${background.width}px` : "";
     }
   }
-  const back = byId("back-to-stage");
-  const { customBack } = overlay;
-  back.classList.toggle("skinned-back", Boolean(customBack));
-  back.setAttribute("aria-label", "返回");
-  back.style.setProperty("--back-width", customBack?.width || 0);
-  back.style.setProperty("--back-height", customBack?.height || 0);
-  skinBadge(
-    byId("ranking-back-art"),
-    "",
-    customBack || overlay.art.get("menu-back"),
-  );
+  const { customBack, backAnimation: animation } = overlay;
+  backAnimation?.dispose();
+  backAnimation = animation
+    ? new SkinAnimation(animation.frames, { frameRate: animation.frameRate })
+    : null;
+  backAnimationStart = null;
+  rankingBack.classList.toggle("skinned-back", Boolean(customBack));
+  rankingBack.setAttribute("aria-label", "返回");
+  rankingBack.style.setProperty("--back-width", customBack?.width || 0);
+  rankingBack.style.setProperty("--back-height", customBack?.height || 0);
+  paintRankingBack(customBack || overlay.art.get("menu-back"));
   paintHealth(overlay.health[0]);
   const { cursor } = overlay;
   rankingCursor.dataset.centered = String(Boolean(cursor && cursor.centered));
@@ -967,7 +995,7 @@ controls.results.addEventListener("pointermove", (event) => {
   controls.results.classList.add("cursor-active");
 });
 controls.results.addEventListener("pointerleave", hideRankingCursor);
-byId("back-to-stage").addEventListener("click", () => {
+rankingBack.addEventListener("click", () => {
   showResults(false);
   paint();
 });

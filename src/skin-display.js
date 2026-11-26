@@ -41,6 +41,8 @@ const modNames = {
 export async function loadSkinDisplay(skin, mods) {
   const prefix = skin.config.fonts.get("scoreprefix") || "score";
   const overlap = Number(skin.config.fonts.get("scoreoverlap")) || 0;
+  const animationRate = Number(skin.config.general.get("animationframerate"));
+  const backFrames = skin.fallback ? skin.ownAnimationSources("menu-back") : [];
   const grades = ["SS", "SSH", "S", "SH", "A", "B", "C", "D"];
   const labels = mods
     ? displayMods(mods)
@@ -101,13 +103,20 @@ export async function loadSkinDisplay(skin, mods) {
     art: new Map(art),
     modSprites,
     health,
-    healthFrameRate: Math.max(
-      1,
-      Number(skin.config.general.get("animationframerate")) || 60,
-    ),
+    healthFrameRate: Math.max(1, animationRate || 60),
     results: new Map(results),
     cursor,
     customBack,
+    backAnimation:
+      customBack && backFrames.length > 1
+        ? {
+            frames: [() => Promise.resolve(customBack), ...backFrames.slice(1)],
+            frameRate:
+              Number.isFinite(animationRate) && animationRate > 0
+                ? animationRate
+                : backFrames.length,
+          }
+        : null,
     overlap,
   };
 }
