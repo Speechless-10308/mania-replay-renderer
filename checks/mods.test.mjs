@@ -125,6 +125,35 @@ test("changing Nightcore speed keeps its pitch mode and replay position", () => 
   assert.equal(audio.preservesPitch, true);
 });
 
+test("very low preview speed keeps the chart clock running until music can resume", () => {
+  const audio = new EventTarget();
+  audio.load = audio.removeAttribute = () => {};
+  audio.pause = () => (audio.paused = true);
+  audio.play = async () => (audio.paused = false);
+  Object.defineProperty(audio, "playbackRate", {
+    get: () => audio.rate,
+    set(rate) {
+      if (rate < 0.0625)
+        throw new DOMException("Unsupported rate", "NotSupportedError");
+      audio.rate = rate;
+    },
+  });
+  const clock = new ReplayClock(audio);
+  clock.load("music", 0, 12000, 1);
+  clock.seek(3500);
+  clock.play();
+  clock.setRate(0.05);
+  assert.equal(clock.mediaPlaying, false);
+  assert.equal(audio.paused, true);
+  clock.epoch -= 1000;
+  assert(Math.abs(clock.time() - 3550) < 1);
+  clock.setRate(3);
+  assert(Math.abs(clock.time() - 3550) < 1);
+  assert.equal(clock.mediaPlaying, true);
+  assert.equal(audio.playbackRate, 3);
+  assert.equal(audio.paused, false);
+});
+
 test("original-speed export uses the same beatmap times with a longer frame timeline", () => {
   const fields = {
     height: "480",

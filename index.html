@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#101219" />
-    <title>Mania Replay</title>
+    <meta name="theme-color" content="#111418" />
+    <title>osu!mania 回放</title>
   </head>
   <body>
     <div class="app" id="app">
@@ -13,158 +13,206 @@
           <span class="mark" aria-hidden="true"
             ><i></i><i></i><i></i><i></i
           ></span>
-          Mania Replay
+          osu!mania 回放
         </h1>
-        <span class="engine" id="engine"></span>
+        <div class="preview-heading" id="preview-heading" hidden>
+          <button
+            id="open-replay"
+            class="icon-button"
+            type="button"
+            aria-label="打开其他回放"
+            title="打开其他回放"
+          >
+            <span class="icon-folder" aria-hidden="true"></span>
+          </button>
+          <strong id="track-title"></strong>
+        </div>
       </header>
 
       <main class="layout">
-        <section class="player" aria-label="回放播放器">
-          <div id="results-transition" aria-hidden="true" hidden></div>
-          <div id="display" class="display">
-            <canvas
-              id="stage"
-              width="1280"
-              height="720"
-              aria-label="音符轨道"
-            ></canvas>
-            <div id="welcome" class="welcome">
-              <span class="mark mark-large" aria-hidden="true"
-                ><i></i><i></i><i></i><i></i
-              ></span>
-              <h2>载入 mania 回放</h2>
-              <p>拖入 <b>.osr</b>，或从右侧选择样例。</p>
+        <section id="welcome" class="welcome" aria-label="导入回放">
+          <div class="home-content">
+            <div class="drop" id="drop">
+              <span class="icon-upload" aria-hidden="true"></span>
+              <h2>拖入 .osr 回放</h2>
+              <p>可一并拖入 .osz 谱面</p>
+              <button class="primary" id="choose-replay" type="button">
+                选择文件
+              </button>
             </div>
-            <div class="stable-view">
-              <div id="hud" class="hud" hidden>
-                <div class="hud-scoreboard">
-                  <p id="live-score" class="live-score sprite-value">
-                    00000000
-                  </p>
-                  <span id="hud-score-caption" class="sr-only"
-                    >即时分数 · 重算</span
-                  >
-                  <div class="hud-accuracy">
-                    <span id="hud-time-ring" aria-hidden="true"></span>
-                    <p id="live-accuracy" class="live-accuracy sprite-value">
-                      100.00%
-                    </p>
-                  </div>
-                </div>
-                <div id="hud-mod" class="mod-icons"></div>
-                <div class="life-track" aria-label="生命值">
-                  <div
-                    id="life-background"
-                    class="skin-sprite"
-                    aria-hidden="true"
-                  ></div>
-                  <div id="life-fill"></div>
-                </div>
-                <canvas
-                  id="offsets"
-                  width="612"
-                  height="58"
-                  aria-label="判定时差分布"
-                ></canvas>
+            <div class="home-skin">
+              <div>
+                <h3>皮肤</h3>
+                <p id="home-skin-name">内置皮肤</p>
               </div>
-              <section
-                id="results"
-                class="results"
-                aria-label="回放结算"
-                hidden
-              >
-                <div id="result-art" class="result-art"></div>
-                <header class="result-header">
-                  <h2 id="result-title"></h2>
-                  <p id="result-creator"></p>
-                  <p id="result-byline"></p>
-                </header>
-                <div id="ranking-title" class="ranking-title">Ranking</div>
-                <section class="result-stats" aria-label="成绩明细">
-                  <div
-                    id="ranking-panel"
-                    class="ranking-panel"
-                    aria-hidden="true"
-                  ></div>
-                  <p class="ranking-score">
-                    <span class="sr-only">总分</span
-                    ><strong id="result-score" class="sprite-value"></strong>
-                  </p>
-                  <div id="result-hits" class="result-hits"></div>
-                  <div id="ranking-combo-label" class="ranking-combo-label">
-                    Combo
+              <button id="home-skin-picker" type="button">上传皮肤</button>
+            </div>
+            <p id="status" class="status" role="status"></p>
+            <div id="map-recovery" class="map-recovery" hidden>
+              <button id="choose-map" type="button">选择谱面包</button>
+              <button id="show-recorded" type="button">查看回放成绩</button>
+              <details>
+                <summary>指定在线谱面集</summary>
+                <form id="set-form" class="set-form">
+                  <input
+                    id="set-id"
+                    type="number"
+                    min="1"
+                    placeholder="谱面集 ID"
+                    aria-label="谱面集 ID"
+                    required
+                  />
+                  <button type="submit">加载</button>
+                </form>
+              </details>
+            </div>
+            <details class="sample-panel" id="sample-panel" hidden>
+              <summary>工作区样例</summary>
+              <div id="samples" class="samples"></div>
+            </details>
+          </div>
+        </section>
+        <section class="player" aria-label="回放播放器">
+          <div class="viewport">
+            <div id="results-transition" aria-hidden="true" hidden></div>
+            <div id="display" class="display">
+              <canvas
+                id="stage"
+                width="1280"
+                height="720"
+                aria-label="音符轨道"
+              ></canvas>
+              <div class="stable-view">
+                <div id="hud" class="hud" hidden>
+                  <div class="hud-scoreboard">
+                    <p id="live-score" class="live-score sprite-value">
+                      00000000
+                    </p>
+                    <span id="hud-score-caption" class="sr-only"
+                      >即时分数 · 重算</span
+                    >
+                    <div class="hud-accuracy">
+                      <span id="hud-time-ring" aria-hidden="true"></span>
+                      <p id="live-accuracy" class="live-accuracy sprite-value">
+                        100.00%
+                      </p>
+                    </div>
                   </div>
-                  <strong
-                    id="result-combo"
-                    class="ranking-combo sprite-value"
-                  ></strong>
-                  <div
-                    id="ranking-accuracy-label"
-                    class="ranking-accuracy-label"
-                  >
-                    Accuracy
+                  <div id="hud-mod" class="mod-icons"></div>
+                  <div class="life-track" aria-label="生命值">
+                    <div
+                      id="life-background"
+                      class="skin-sprite"
+                      aria-hidden="true"
+                    ></div>
+                    <div id="life-fill"></div>
                   </div>
-                  <strong
-                    id="result-accuracy"
-                    class="ranking-accuracy sprite-value"
-                  ></strong>
-                </section>
-                <div id="result-grade" class="ranking-grade"></div>
-                <div id="result-mod" class="mod-icons"></div>
-                <div class="ranking-graph">
-                  <div
-                    id="ranking-graph-bg"
-                    class="ranking-graph-bg"
-                    aria-hidden="true"
-                  ></div>
                   <canvas
-                    id="result-graph"
-                    width="446"
-                    height="214"
-                    aria-label="回放生命值曲线"
+                    id="offsets"
+                    width="612"
+                    height="58"
+                    aria-label="判定时差分布"
                   ></canvas>
                 </div>
-                <button id="watch-again" class="ranking-watch" type="button">
-                  Watch Replay
-                </button>
-                <button id="back-to-stage" class="ranking-back" type="button">
-                  <span id="ranking-back-art" aria-hidden="true"></span
-                  ><span class="back-label">返回</span>
-                </button>
-                <div class="result-source" role="group" aria-label="成绩来源">
-                  <button
-                    id="result-recorded"
-                    type="button"
-                    aria-pressed="true"
-                  >
-                    回放记录
+                <section
+                  id="results"
+                  class="results"
+                  aria-label="回放结算"
+                  hidden
+                >
+                  <div id="result-art" class="result-art"></div>
+                  <header class="result-header">
+                    <h2 id="result-title"></h2>
+                    <p id="result-creator"></p>
+                    <p id="result-byline"></p>
+                  </header>
+                  <div id="ranking-title" class="ranking-title">Ranking</div>
+                  <section class="result-stats" aria-label="成绩明细">
+                    <div
+                      id="ranking-panel"
+                      class="ranking-panel"
+                      aria-hidden="true"
+                    ></div>
+                    <p class="ranking-score">
+                      <span class="sr-only">总分</span
+                      ><strong id="result-score" class="sprite-value"></strong>
+                    </p>
+                    <div id="result-hits" class="result-hits"></div>
+                    <div id="ranking-combo-label" class="ranking-combo-label">
+                      Combo
+                    </div>
+                    <strong
+                      id="result-combo"
+                      class="ranking-combo sprite-value"
+                    ></strong>
+                    <div
+                      id="ranking-accuracy-label"
+                      class="ranking-accuracy-label"
+                    >
+                      Accuracy
+                    </div>
+                    <strong
+                      id="result-accuracy"
+                      class="ranking-accuracy sprite-value"
+                    ></strong>
+                  </section>
+                  <div id="result-grade" class="ranking-grade"></div>
+                  <div id="result-mod" class="mod-icons"></div>
+                  <div class="ranking-graph">
+                    <div
+                      id="ranking-graph-bg"
+                      class="ranking-graph-bg"
+                      aria-hidden="true"
+                    ></div>
+                    <canvas
+                      id="result-graph"
+                      width="446"
+                      height="214"
+                      aria-label="回放生命值曲线"
+                    ></canvas>
+                  </div>
+                  <button id="watch-again" class="ranking-watch" type="button">
+                    Watch Replay
                   </button>
-                  <button
-                    id="result-recomputed"
-                    type="button"
-                    aria-pressed="false"
-                  >
-                    引擎重算
+                  <button id="back-to-stage" class="ranking-back" type="button">
+                    <span id="ranking-back-art" aria-hidden="true"></span
+                    ><span class="back-label">返回</span>
                   </button>
-                </div>
+                  <div class="result-source" role="group" aria-label="成绩来源">
+                    <button
+                      id="result-recorded"
+                      type="button"
+                      aria-pressed="true"
+                    >
+                      回放记录
+                    </button>
+                    <button
+                      id="result-recomputed"
+                      type="button"
+                      aria-pressed="false"
+                    >
+                      引擎重算
+                    </button>
+                  </div>
+                  <div
+                    class="ranking-cursor"
+                    id="ranking-cursor"
+                    aria-hidden="true"
+                    hidden
+                  >
+                    <div id="ranking-cursor-body" class="sprite-art"></div>
+                    <div id="ranking-cursor-middle" class="sprite-art"></div>
+                  </div>
+                </section>
                 <div
-                  class="ranking-cursor"
-                  id="ranking-cursor"
+                  class="stable-social"
+                  id="stable-social"
                   aria-hidden="true"
                   hidden
                 >
-                  <div id="ranking-cursor-body" class="sprite-art"></div>
-                  <div id="ranking-cursor-middle" class="sprite-art"></div>
+                  <span class="online-users"><i></i>Online Users</span>
+                  <span class="show-chat"><i></i>Show Chat</span>
                 </div>
-              </section>
-              <div
-                class="stable-social"
-                id="stable-social"
-                aria-hidden="true"
-                hidden
-              >
-                <span class="online-users"><i></i>Online Users</span>
-                <span class="show-chat"><i></i>Show Chat</span>
               </div>
             </div>
           </div>
@@ -192,8 +240,15 @@
             <output id="diagnostics-feedback" role="status" hidden></output>
           </section>
           <div class="transport" id="transport">
-            <button id="play" class="primary" type="button" disabled>
-              播放
+            <button
+              id="play"
+              class="icon-button"
+              type="button"
+              aria-label="播放"
+              title="播放"
+              disabled
+            >
+              <span class="icon-play" aria-hidden="true"></span>
             </button>
             <output id="time">0:00 / 0:00</output>
             <input
@@ -206,152 +261,221 @@
               aria-label="回放进度"
               disabled
             />
-            <label class="sr-only" for="speed">回放速度</label>
-            <select id="speed" disabled>
-              <option value="0.5">0.5×</option>
-              <option value="0.75">0.75×</option>
-              <option value="1" selected>1×</option>
-              <option value="1.25">1.25×</option>
-              <option value="1.5">1.5×</option>
-              <option value="2">2×</option>
-            </select>
             <button id="show-results" type="button" disabled>成绩</button>
-            <button id="fullscreen" type="button">全屏</button>
-            <button id="open-export" type="button" disabled>导出视频</button>
             <button
-              id="toggle-diagnostics"
+              id="fullscreen"
+              class="icon-button"
               type="button"
-              aria-controls="diagnostics"
-              aria-expanded="false"
-              title="按 D 开关调试"
+              aria-label="全屏"
+              title="全屏"
             >
-              调试
-            </button>
-            <button
-              id="hide-controls"
-              type="button"
-              title="按 H 恢复播放控制"
-              hidden
-            >
-              净画面
-            </button>
-            <button
-              id="toggle-drawer"
-              type="button"
-              aria-controls="replay-drawer"
-              aria-expanded="false"
-              hidden
-            >
-              回放文件
+              <span class="icon-fullscreen" aria-hidden="true"></span>
             </button>
           </div>
         </section>
 
-        <aside class="sidebar" id="replay-drawer" aria-label="回放文件">
-          <button type="button" id="close-drawer" hidden>关闭</button>
-          <section class="panel" id="sample-panel" hidden>
-            <h2>工作区样例</h2>
-            <div id="samples" class="samples"></div>
-          </section>
-          <section class="panel">
-            <h2>导入文件</h2>
-            <label class="drop" id="drop" for="replay-file"
-              ><strong>选择或拖入回放</strong><span>.osr</span></label
+        <div class="settings-edge" id="settings-edge" hidden>
+          <button
+            id="toggle-drawer"
+            class="icon-button"
+            type="button"
+            aria-label="设置"
+            title="设置"
+            aria-controls="replay-drawer"
+            aria-expanded="false"
+          >
+            <span class="icon-settings" aria-hidden="true"></span>
+          </button>
+        </div>
+        <aside
+          class="sidebar"
+          id="replay-drawer"
+          aria-labelledby="settings-title"
+          hidden
+        >
+          <header class="settings-heading">
+            <h2 id="settings-title">设置</h2>
+            <button
+              type="button"
+              id="close-drawer"
+              class="icon-button"
+              aria-label="关闭设置"
             >
-            <input class="sr-only" id="replay-file" type="file" accept=".osr" />
-            <div class="asset-row">
-              <label for="map-file">谱面包 <small>.osz</small></label
-              ><input
-                class="sr-only"
-                id="map-file"
-                type="file"
-                accept=".osz"
-              /><label class="file-button" for="map-file">选取</label>
-            </div>
-            <div class="asset-row">
-              <label for="skin-file">皮肤 <small>.osk / .zip</small></label
-              ><input
-                class="sr-only"
-                id="skin-file"
-                type="file"
-                accept=".osk,.zip"
-              /><label class="file-button" for="skin-file">选取</label>
-            </div>
-            <p class="skin-name" id="skin-name">内置皮肤</p>
-            <button class="text-button" id="reset-skin" type="button" hidden>
-              恢复默认皮肤
+              ×
             </button>
-            <div class="asset-row">
-              <label for="skin-profile">皮肤兼容</label>
-              <select id="skin-profile">
-                <option value="stable">osu!stable</option>
-                <option value="lazer">osu!lazer（数字外观）</option>
-              </select>
-            </div>
-            <div class="asset-row">
-              <label for="music-volume">音乐音量</label>
-              <div class="volume-control">
+          </header>
+          <div class="settings-body">
+            <section
+              class="settings-group"
+              id="session"
+              aria-label="回放速度"
+              hidden
+            >
+              <div class="setting-row">
+                <label for="speed">播放速度</label>
+                <input
+                  id="speed"
+                  type="range"
+                  min="0.05"
+                  max="3"
+                  step="0.05"
+                  value="1"
+                  disabled
+                />
+                <span class="value-field"
+                  ><input
+                    id="speed-value"
+                    type="number"
+                    min="0.05"
+                    max="3"
+                    step="0.05"
+                    value="1"
+                    inputmode="decimal"
+                    aria-label="播放速度倍数"
+                    disabled
+                  /><span aria-hidden="true">×</span></span
+                >
+              </div>
+              <div class="setting-row">
+                <label for="scroll">下落速度</label>
+                <input id="scroll" type="range" min="1" max="40" value="28" />
+                <span class="value-field"
+                  ><input
+                    id="scroll-value"
+                    type="number"
+                    min="1"
+                    max="40"
+                    value="28"
+                    inputmode="numeric"
+                    aria-label="下落速度（通配）"
+                /></span>
+              </div>
+              <label class="check-row" id="flashlight-option" hidden>
+                <input id="full-flashlight-view" type="checkbox" /> FL 完整视野
+              </label>
+              <label class="check-row" id="original-speed-option" hidden>
+                <input id="original-speed" type="checkbox" /> 按谱面原速预览
+              </label>
+            </section>
+            <section class="settings-group" aria-label="音量">
+              <div class="setting-row">
+                <label for="music-volume">音乐音量</label>
                 <input
                   id="music-volume"
                   type="range"
                   min="0"
                   max="100"
+                  step="1"
                   value="100"
                 />
-                <output id="music-volume-value" for="music-volume">100%</output>
+                <span class="value-field"
+                  ><input
+                    id="music-volume-value"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="100"
+                    inputmode="numeric"
+                    aria-label="音乐音量百分比"
+                  /><span aria-hidden="true">%</span></span
+                >
               </div>
-            </div>
-            <div class="asset-row">
-              <label for="sound-volume">音效音量</label>
-              <div class="volume-control">
+              <div class="setting-row">
+                <label for="sound-volume">音效音量</label>
                 <input
                   id="sound-volume"
                   type="range"
                   min="0"
                   max="100"
+                  step="1"
                   value="60"
                 />
-                <output id="sound-volume-value" for="sound-volume">60%</output>
+                <span class="value-field"
+                  ><input
+                    id="sound-volume-value"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="60"
+                    inputmode="numeric"
+                    aria-label="音效音量百分比"
+                  /><span aria-hidden="true">%</span></span
+                >
               </div>
-            </div>
-            <details>
-              <summary>指定在线谱面集</summary>
-              <form id="set-form" class="set-form">
+              <p id="preview-audio-status" class="status" role="status"></p>
+            </section>
+            <section class="settings-group">
+              <h3>皮肤</h3>
+              <div class="skin-row">
+                <p id="skin-name">内置皮肤</p>
+                <button id="settings-skin-picker" type="button">更换</button>
+              </div>
+              <label class="skin-row remember-row" for="remember-skin">
+                <span>记住皮肤</span>
                 <input
-                  id="set-id"
-                  type="number"
-                  min="1"
-                  placeholder="Beatmap set ID"
-                  aria-label="Beatmap set ID"
-                  required
-                /><button type="submit">加载</button>
-              </form>
+                  id="remember-skin"
+                  type="checkbox"
+                  role="switch"
+                  checked
+                />
+              </label>
+              <p id="skin-storage-status" class="status" role="status"></p>
+              <button class="text-button" id="reset-skin" type="button" hidden>
+                恢复默认皮肤
+              </button>
+            </section>
+            <details class="settings-advanced">
+              <summary>更多设置</summary>
+              <div class="skin-row">
+                <label for="skin-profile">皮肤兼容</label>
+                <select id="skin-profile">
+                  <option value="stable">osu!stable</option>
+                  <option value="lazer">osu!lazer 数字</option>
+                </select>
+              </div>
+              <div class="settings-actions">
+                <button
+                  id="toggle-diagnostics"
+                  type="button"
+                  aria-controls="diagnostics"
+                  aria-expanded="false"
+                  title="按 D 开关调试"
+                >
+                  调试
+                </button>
+                <button
+                  id="hide-controls"
+                  type="button"
+                  title="按 H 恢复播放控制"
+                >
+                  净画面
+                </button>
+              </div>
             </details>
-          </section>
-          <p id="status" class="status" role="status" aria-live="polite"></p>
-          <section class="panel session" id="session" hidden>
-            <h2 id="track-title"></h2>
-            <p id="track-byline"></p>
-            <label for="scroll">下落速度（通配）</label>
-            <div class="scroll-controls">
-              <input id="scroll" type="range" min="1" max="40" value="28" />
-              <input
-                id="scroll-value"
-                type="number"
-                min="1"
-                max="40"
-                value="28"
-                aria-label="下落速度（通配）"
-              />
-            </div>
-            <label id="flashlight-option" hidden>
-              <input id="full-flashlight-view" type="checkbox" /> FL 完整视野
-            </label>
-            <label id="original-speed-option" hidden>
-              <input id="original-speed" type="checkbox" /> 按谱面原速预览
-            </label>
-          </section>
+          </div>
+          <footer class="settings-footer">
+            <button id="open-export" class="primary" type="button" disabled>
+              导出视频
+            </button>
+          </footer>
         </aside>
+        <p
+          id="preview-notice"
+          class="status preview-notice"
+          role="status"
+          hidden
+        ></p>
+        <input
+          id="replay-file"
+          type="file"
+          accept=".osr,.osz"
+          multiple
+          hidden
+        />
+        <input id="map-file" type="file" accept=".osz" hidden />
+        <input id="skin-file" type="file" accept=".osk,.zip" hidden />
       </main>
       <dialog
         id="export-dialog"

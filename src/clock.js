@@ -5,6 +5,7 @@ export class ReplayClock {
     this.playing = false;
     this.mediaPlaying = false;
     this.rate = 1;
+    this.mediaRateAccepted = true;
     this.preservesPitch = true;
     this.position = 0;
     this.begin = 0;
@@ -52,6 +53,7 @@ export class ReplayClock {
     const time = this.position + (performance.now() - this.epoch) * this.rate;
     if (
       this.usableAudio &&
+      this.mediaRateAccepted &&
       time >= 0 &&
       (!Number.isFinite(this.audio.duration) ||
         time < this.audio.duration * 1000)
@@ -99,7 +101,17 @@ export class ReplayClock {
 
   setRate(rate, preservesPitch = this.preservesPitch) {
     const position = this.time();
-    this.audio.playbackRate = rate;
+    try {
+      this.audio.playbackRate = rate;
+      this.mediaRateAccepted = Math.abs(this.audio.playbackRate - rate) < 1e-6;
+    } catch {
+      this.mediaRateAccepted = false;
+    }
+    if (!this.mediaRateAccepted && this.mediaPlaying) {
+      this.mediaPlaying = false;
+      this.generation++;
+      this.audio.pause();
+    }
     this.audio.preservesPitch = preservesPitch;
     this.preservesPitch = preservesPitch;
     this.rate = rate;
