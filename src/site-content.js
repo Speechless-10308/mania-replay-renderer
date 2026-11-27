@@ -63,11 +63,12 @@ export async function loadVisitorCount(output) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7000);
   try {
-    const response = await fetch("https://busuanzi.9420.ltd/api", {
+    const response = await fetch("https://bsz.iirose.cn/api", {
       method: "POST",
       headers,
       credentials: "omit",
-      referrerPolicy: "no-referrer",
+      // Busuanzi needs the referring origin to expose its response to the browser.
+      referrerPolicy: "strict-origin",
       signal: controller.signal,
     });
     if (!response.ok) throw new Error();

@@ -42,7 +42,9 @@ npm.cmd run build
 
 ## 更新网站内容
 
-编辑 [入门指南](docs/guide.md) 和 [更新日志](docs/changelog.md)，再通过 GitHub Pages 工作流发布。页面会在构建时将 Markdown 渲染为 HTML。更新日志把新日期的 `##` 小节放在最上方。指南图片可放在 `public/docs/`，在 Markdown 中使用 `./docs/文件名.png` 引用。
+每次将提交推送到 `main`，GitHub Actions 会构建并发布网站。仓库的 Pages 发布来源应设为 **GitHub Actions**。也可以在 Actions 页面手动运行 **Deploy GitHub Pages**。
+
+页面会在构建时将 Markdown 渲染为 HTML。更新日志把新日期的 `##` 小节放在最上方。指南图片可放在 `public/docs/`，在 Markdown 中使用 `./docs/文件名.png` 引用。[入门指南](docs/guide.md) · [更新日志](docs/changelog.md)
 
 累计访客由不蒜子根据 GitHub Pages 的正式首页地址估算。本地开发和构建预览不计入统计。如果正式站点更换地址，在 `src/site-content.js` 更新 `pagesHome`。[不蒜子文档](https://github.com/soxft/busuanzi/wiki/API)
 
