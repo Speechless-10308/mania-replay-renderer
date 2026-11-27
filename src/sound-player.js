@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { upperBound } from "./format.js";
 
 export class ReplaySoundPlayer {
@@ -21,10 +22,10 @@ export class ReplaySoundPlayer {
       if (this.context.state === "suspended") {
         void this.context
           .resume()
-          .catch((error) => this.log("warn", "预览音效", error));
+          .catch((error) => this.log("warn", t("预览音效"), error));
       }
     } catch (error) {
-      this.log("warn", "预览音效", error);
+      this.log("warn", t("预览音效"), error);
     }
   }
 

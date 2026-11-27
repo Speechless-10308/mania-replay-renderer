@@ -19,6 +19,16 @@
       <main class="layout">
         <section id="welcome" class="welcome" aria-labelledby="home-title">
           <div class="home-content">
+            <label class="language-picker home-language" hidden>
+              <span>语言</span>
+              <span class="field-picker">
+                <select class="field-select" data-language-picker>
+                  <option value="auto">跟随系统</option>
+                  <option value="zh-CN" lang="zh-CN">简体中文</option>
+                  <option value="en" lang="en">English</option>
+                </select>
+              </span>
+            </label>
             <h1 id="home-title" class="home-title">
               osu!mania <span>回放渲染器</span>
             </h1>
@@ -451,7 +461,7 @@
                     aria-label="回放与轨道"
                     hidden
                   >
-                    <h3>播放</h3>
+                    <h3>播放设置</h3>
                     <div class="setting-row">
                       <label for="speed">播放速度</label>
                       <input
@@ -573,6 +583,16 @@
                       role="status"
                     ></p>
                   </section>
+                  <label class="field-row" hidden>
+                    <span>语言</span>
+                    <span class="field-picker">
+                      <select class="field-select" data-language-picker>
+                        <option value="auto">跟随系统</option>
+                        <option value="zh-CN" lang="zh-CN">简体中文</option>
+                        <option value="en" lang="en">English</option>
+                      </select>
+                    </span>
+                  </label>
                   <details class="settings-advanced disclosure">
                     <summary class="soft-action">更多设置</summary>
                     <label class="field-row">
@@ -724,11 +744,30 @@
           </form>
         </div>
         <div class="docs-body" tabindex="0">
-          <article class="markdown-body" id="doc-guide" hidden>
-            <!-- doc:guide -->
+          <article id="doc-guide" hidden>
+            <div class="markdown-body" lang="zh-CN" data-document-lang="zh-CN">
+              <!-- doc:guide -->
+            </div>
+            <div class="markdown-body" lang="en" data-document-lang="en" hidden>
+              <!-- doc:guide.en -->
+            </div>
           </article>
-          <article class="markdown-body changelog" id="doc-changelog" hidden>
-            <!-- doc:changelog -->
+          <article id="doc-changelog" hidden>
+            <div
+              class="markdown-body changelog"
+              lang="zh-CN"
+              data-document-lang="zh-CN"
+            >
+              <!-- doc:changelog -->
+            </div>
+            <div
+              class="markdown-body changelog"
+              lang="en"
+              data-document-lang="en"
+              hidden
+            >
+              <!-- doc:changelog.en -->
+            </div>
           </article>
         </div>
       </dialog>

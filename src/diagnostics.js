@@ -1,3 +1,6 @@
+import { t } from "./i18n.js";
+import { onLanguageChange } from "./locale-controls.js";
+
 const logLimit = 200;
 const refreshInterval = 500;
 const frameHistory = 5000;
@@ -95,12 +98,16 @@ export function createDiagnostics(panel, toggle, status) {
   const keepInBounds = setupDiagnosticsDrag(panel);
   const logs = [];
   let logsChanged = false;
+  let copyFeedback = "";
   let sampleStart = null;
   let frames = 0;
   let frameTotal = 0;
   let paintTime = 0;
   let lastFrame = null;
   const gaps = [];
+  onLanguageChange(() => {
+    if (!feedback.hidden) feedback.textContent = t(copyFeedback);
+  });
 
   function flushLogs() {
     if (!logsChanged) return;
@@ -152,12 +159,13 @@ export function createDiagnostics(panel, toggle, status) {
       flushLogs();
       try {
         await navigator.clipboard.writeText(output.value);
-        feedback.textContent = "日志已复制";
+        copyFeedback = "日志已复制";
       } catch {
         output.focus();
         output.select();
-        feedback.textContent = "日志已选中，可手动复制";
+        copyFeedback = "日志已选中，可手动复制";
       }
+      feedback.textContent = t(copyFeedback);
       feedback.hidden = false;
     });
 
@@ -207,7 +215,16 @@ export function createDiagnostics(panel, toggle, status) {
       const pacing = framePacing(gaps.map(({ span }) => span));
       const low = pacing ? Math.round(pacing.low) : "—";
       const longest = pacing ? `${pacing.maxGap.toFixed(1)} ms` : "—";
-      metrics.textContent = `${Math.round(fps)} FPS · 1% Low ${low} · 最长帧 ${longest}\n绘制 CPU ${average} · 已绘制 ${frameTotal} 帧\n${status()}`;
+      const timing = t("{fps} FPS · 1% Low {low} · 最长帧 {longest}", {
+        fps: Math.round(fps),
+        low,
+        longest,
+      });
+      const rendering = t("绘制 CPU {average} · 已绘制 {frames} 帧", {
+        average,
+        frames: frameTotal,
+      });
+      metrics.textContent = `${timing}\n${rendering}\n${status()}`;
       frames = 0;
       paintTime = 0;
       sampleStart = now;

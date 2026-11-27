@@ -1,5 +1,7 @@
 import { checkEncodingSupport, readVideoSettings } from "./export-settings.js";
 import { FLASHLIGHT, NIGHTCORE } from "./format.js";
+import { errorText, t } from "./i18n.js";
+import { onLanguageChange } from "./locale-controls.js";
 
 const pickerQuickAbort = 400;
 
@@ -32,9 +34,17 @@ export function setupVideoExport(log) {
   let ready;
   let active;
   let downloadUrl;
+  let statusMessage = "";
+
+  const renderStatus = () => {
+    status.textContent =
+      typeof statusMessage === "function" ? statusMessage() : t(statusMessage);
+  };
+  onLanguageChange(renderStatus);
 
   function showStatus(message, error = false) {
-    status.textContent = message;
+    statusMessage = message;
+    renderStatus();
     status.dataset.error = String(error);
   }
 
@@ -72,18 +82,22 @@ export function setupVideoExport(log) {
       const soundtrack = plan.audioCodec
         ? ` + ${plan.audioCodec.toUpperCase()}`
         : "";
-      const rateNote =
-        plan.audioCodec && settings.audio && settings.rate !== 1
-          ? snapshot.model.replay.mods & NIGHTCORE
-            ? " · NC 升调"
-            : " · 保持原音高"
-          : "";
-      showStatus(
-        `${plan.format.label}${soundtrack} · ${plan.format.extension.toUpperCase()} · ${durationLabel(seconds)} · 预计 ${Math.max(1, targetSize)} MiB${rateNote}`,
+      const rateChanged =
+        plan.audioCodec && settings.audio && settings.rate !== 1;
+      const nightcore = snapshot.model.replay.mods & NIGHTCORE;
+      showStatus(() =>
+        [
+          `${plan.format.label}${soundtrack}`,
+          plan.format.extension.toUpperCase(),
+          durationLabel(seconds),
+          t("预计 {size} MiB", { size: Math.max(1, targetSize) }),
+          ...(rateChanged ? [t(nightcore ? "NC 升调" : "保持原音高")] : []),
+        ].join(" · "),
       );
       startButton.disabled = false;
     } catch (error) {
-      if (id === revision && dialog.open) showStatus(error.message, true);
+      if (id === revision && dialog.open)
+        showStatus(() => errorText(error), true);
     }
   }
 
@@ -177,7 +191,13 @@ export function setupVideoExport(log) {
     showStatus(direct ? "选择保存位置…" : "正在初始化本机渲染…");
     const started = performance.now();
     let fileStream;
-    let fallback = "";
+    let fallback = false;
+    const withFallback = (key, values) => () => {
+      const message = t(key, values);
+      return fallback
+        ? `${message} · ${t("直接写入不可用，已改用普通下载")}`
+        : message;
+    };
     try {
       if (direct) {
         let selected = false;
@@ -186,7 +206,9 @@ export function setupVideoExport(log) {
             suggestedName: filename,
             types: [
               {
-                description: `${plan.format.extension.toUpperCase()} 视频`,
+                description: t("{format} 视频", {
+                  format: plan.format.extension.toUpperCase(),
+                }),
                 accept: { [plan.format.mime]: [`.${plan.format.extension}`] },
               },
             ],
@@ -204,15 +226,15 @@ export function setupVideoExport(log) {
           )
             throw error;
           stream.checked = false;
-          fallback = " · 直接写入不可用，已改用普通下载";
-          log("warn", "直接写入不可用", error);
+          fallback = true;
+          log("warn", t("直接写入不可用"), error);
         }
       }
       revokeDownload();
-      showStatus(`正在初始化本机渲染…${fallback}`);
+      showStatus(withFallback("正在初始化本机渲染…"));
       log(
         "info",
-        "视频导出",
+        t("视频导出"),
         "WebGL",
         plan.format.label,
         `${settings.width}×${settings.height} · ${settings.fps} FPS`,
@@ -227,13 +249,17 @@ export function setupVideoExport(log) {
           lastStatus = now;
           progress.value = frames;
           if (frames === settings.totalFrames)
-            showStatus(`正在完成编码并封装视频…${fallback}`);
+            showStatus(withFallback("正在完成编码并封装视频…"));
           else {
             const fps = Math.round(
               (frames * 1000) / Math.max(1, now - started),
             );
             showStatus(
-              `已提交 ${frames} / ${settings.totalFrames} 帧 · ${fps} 帧/秒${fallback}`,
+              withFallback("已提交 {frames} / {total} 帧 · {fps} 帧/秒", {
+                frames,
+                total: settings.totalFrames,
+                fps,
+              }),
             );
           }
         },
@@ -246,18 +272,22 @@ export function setupVideoExport(log) {
         download.hidden = false;
         download.focus();
       }
-      log("info", "视频导出完成", filename);
+      log("info", t("视频导出完成"), filename);
       showStatus(
-        fileStream ? `已保存 ${filename}` : `已封装 ${filename}${fallback}`,
+        withFallback(fileStream ? "已保存 {filename}" : "已封装 {filename}", {
+          filename,
+        }),
       );
     } catch (error) {
       const canceled = error.name === "AbortError";
       progress.hidden = true;
       showStatus(
-        canceled ? "已取消导出。" : `导出失败。 ${error.message}`,
+        canceled
+          ? "已取消导出。"
+          : () => t("导出失败。 {error}", { error: errorText(error) }),
         !canceled,
       );
-      log(canceled ? "info" : "error", "视频导出", error);
+      log(canceled ? "info" : "error", t("视频导出"), error);
     } finally {
       active = null;
       fields.disabled = false;

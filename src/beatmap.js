@@ -1,3 +1,4 @@
+import { LocalizedError } from "./i18n.js";
 import { unzipSync } from "fflate";
 import SparkMD5 from "spark-md5";
 import { upperBound } from "./format.js";
@@ -94,7 +95,7 @@ export function parseBeatmap(source) {
 
   const keys = Math.round(Number(difficulty.CircleSize));
   if (Number(general.Mode) !== 3 || !(keys >= 1 && keys <= 18)) {
-    throw new Error("当前预览支持原生 osu!mania 谱面。");
+    throw new LocalizedError("当前预览支持原生 osu!mania 谱面。");
   }
   const notes = rawNotes
     .map(([x, , start, type, sound, ...params], id) => {
@@ -126,7 +127,7 @@ export function parseBeatmap(source) {
       [column, time, end].every(Number.isFinite),
     )
     .sort((a, b) => a.time - b.time);
-  if (!notes.length) throw new Error("谱面没有有效的音符。");
+  if (!notes.length) throw new LocalizedError("谱面没有有效的音符。");
   timing.sort(
     (a, b) => a.time - b.time || Number(b.uninherited) - Number(a.uninherited),
   );
@@ -158,7 +159,7 @@ function selectMap(maps, hash) {
   const names = Object.keys(maps);
   const name = names.find((entry) => checksum(maps[entry]) === hash);
   if (!name)
-    throw new Error(
+    throw new LocalizedError(
       names.length
         ? "谱面 MD5 不一致。请导入录制时使用的原谱文件夹。"
         : "所选谱面没有可读取的 .osu 文件。",
@@ -271,7 +272,9 @@ export async function readBeatmapFolder(files, expectedHash) {
     const matching = entries.filter(filter);
     total += matching.reduce((sum, entry) => sum + entry.originalSize, 0);
     if (total > MAX_BEATMAP_PACKAGE)
-      throw new Error("谱面文件超过 256 MiB。请选择单首歌曲的文件夹。");
+      throw new LocalizedError(
+        "谱面文件超过 256 MiB。请选择单首歌曲的文件夹。",
+      );
     return Object.fromEntries(
       await Promise.all(
         matching.map(async ({ name, file }) => [

@@ -1,3 +1,4 @@
+import { LocalizedError, t } from "./i18n.js";
 import {
   AudioBufferSource,
   BufferTarget,
@@ -66,7 +67,7 @@ export async function chooseEncoder(settings, audioAvailable, soundsAvailable) {
     }
     return { codec, format, audioCodec };
   }
-  throw new Error(
+  throw new LocalizedError(
     audioUnsupported
       ? "当前浏览器找不到与所选容器兼容的音频编码器。可以换编码格式或关闭音乐。"
       : "当前浏览器没有可用的硬件视频编码格式。",
@@ -74,7 +75,7 @@ export async function chooseEncoder(settings, audioAvailable, soundsAvailable) {
 }
 
 function abortError() {
-  return new DOMException("已取消导出。", "AbortError");
+  return new DOMException(t("已取消导出。"), "AbortError");
 }
 
 function interpolate(input, position) {
@@ -231,7 +232,7 @@ export async function exportReplay(
     if (signal.aborted) throw abortError();
     if (failure) throw failure;
     if (surface?.lost || surface?.gl?.isContextLost())
-      throw new Error(surface.lost || "WebGL 上下文已丢失。");
+      throw new Error(surface.lost || t("WebGL 上下文已丢失。"));
   };
   const cancelOutput = () => {
     if (output && output.state !== "finalized" && !pendingCancel)
@@ -249,7 +250,7 @@ export async function exportReplay(
       (surface.gl.drawingBufferWidth !== canvas.width ||
         surface.gl.drawingBufferHeight !== canvas.height)
     ) {
-      throw new Error("WebGL 无法按所选分辨率分配绘图缓冲区。");
+      throw new LocalizedError("WebGL 无法按所选分辨率分配绘图缓冲区。");
     }
     renderer.scrollSpeed = snapshot.scrollSpeed;
     renderer.fullFlashlightView = settings.fullFlashlightView;
@@ -353,7 +354,10 @@ export async function exportReplay(
     check();
     if (packets !== settings.totalFrames)
       throw new Error(
-        `硬件编码器输出了 ${packets} 帧，预期 ${settings.totalFrames} 帧。`,
+        t("硬件编码器输出了 {actual} 帧，预期 {expected} 帧。", {
+          actual: packets,
+          expected: settings.totalFrames,
+        }),
       );
     if (fileStream) await fileStream.close();
     return fileStream ? null : new Blob([target.buffer], { type: format.mime });

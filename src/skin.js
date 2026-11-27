@@ -1,3 +1,4 @@
+import { LocalizedError, t } from "./i18n.js";
 import { unzipSync } from "fflate";
 import { JUDGEMENTS } from "./format.js";
 import { soundFile, soundPath } from "./sound-assets.js";
@@ -63,7 +64,7 @@ export function skinFolderAssets(files) {
     .map((data) => ({ path: data.webkitRelativePath || data.name, data }))
     .filter(({ path, data }) => isSkinAsset(path) && data.size < MAX_SKIN_FILE);
   if (entries.reduce((sum, { data }) => sum + data.size, 0) > MAX_SKIN_PACKAGE)
-    throw new Error("皮肤文件超过 128 MiB。请选择单个皮肤的文件夹。");
+    throw new LocalizedError("皮肤文件超过 128 MiB。请选择单个皮肤的文件夹。");
   return entries;
 }
 
@@ -72,7 +73,7 @@ function relativeAssets(files) {
   const ini = entries
     .filter(([path]) => /(?:^|\/)skin\.ini$/i.test(path))
     .sort(([a], [b]) => a.split("/").length - b.split("/").length)[0];
-  if (!ini) throw new Error("所选皮肤缺少 skin.ini。");
+  if (!ini) throw new LocalizedError("所选皮肤缺少 skin.ini。");
   const [iniPath, config] = ini;
   const base = iniPath.slice(0, -"skin.ini".length);
   const blob = (data, type) =>
@@ -109,7 +110,7 @@ function readImage(blob) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("皮肤图片无法解码。"));
+    img.onerror = () => reject(new LocalizedError("皮肤图片无法解码。"));
     img.src = url;
   }).finally(() => URL.revokeObjectURL(url));
 }
@@ -178,7 +179,8 @@ export class Skin {
           soundPath(name),
           async () => {
             const response = await fetch(url(name));
-            if (!response.ok) throw new Error(`皮肤音效无法读取。 ${name}`);
+            if (!response.ok)
+              throw new LocalizedError("皮肤音效无法读取。 {name}", { name });
             return response.blob();
           },
         ]),
@@ -201,7 +203,7 @@ export class Skin {
           height: (image.naturalHeight ?? image.height) / scale,
         }))
         .catch((error) => {
-          console.warn("皮肤贴图加载失败", this.name, key, error);
+          console.warn(t("皮肤贴图加载失败"), this.name, key, error);
           return null;
         });
   }

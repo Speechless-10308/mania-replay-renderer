@@ -1,4 +1,6 @@
 import "./site-content.css";
+import { language, t } from "./i18n.js";
+import { onLanguageChange } from "./locale-controls.js";
 
 const pagesHome = new URL(
   "https://speechless-10308.github.io/mania-replay-renderer/",
@@ -8,6 +10,11 @@ const visitorIdentityKey = "mania-replay-visitor-identity";
 export function setupSiteDocs(dialog) {
   const title = dialog.querySelector("h2");
   const body = dialog.querySelector(".docs-body");
+  let activeTrigger;
+  onLanguageChange(() => {
+    if (dialog.open && activeTrigger)
+      title.textContent = activeTrigger.textContent.trim();
+  });
   for (const trigger of document.querySelectorAll("[data-open-doc]")) {
     trigger.addEventListener("click", (event) => {
       if (trigger instanceof HTMLAnchorElement) {
@@ -22,6 +29,7 @@ export function setupSiteDocs(dialog) {
           return;
         event.preventDefault();
       }
+      activeTrigger = trigger;
       title.textContent = trigger.textContent.trim();
       for (const article of body.children)
         article.hidden = article.id !== `doc-${trigger.dataset.openDoc}`;
@@ -45,9 +53,13 @@ export async function loadRepositoryStars(link, badge) {
     if (!response.ok) return;
     const { stargazers_count: stars } = await response.json();
     if (!Number.isSafeInteger(stars) || stars < 0) return;
-    const count = new Intl.NumberFormat("zh-CN").format(stars);
-    badge.textContent = `★ ${count}`;
-    badge.setAttribute("aria-label", `${count} 颗星`);
+    const updateStars = () => {
+      const count = new Intl.NumberFormat(language).format(stars);
+      badge.textContent = `★ ${count}`;
+      badge.setAttribute("aria-label", t("{count} 颗星", { count }));
+    };
+    updateStars();
+    onLanguageChange(updateStars);
     badge.hidden = false;
   } catch {
     // The repository link remains available if the public API is unreachable.
@@ -57,6 +69,14 @@ export async function loadRepositoryStars(link, badge) {
 }
 
 export async function loadVisitorCount(output) {
+  let visitorCount = "仅线上统计";
+  const updateVisitors = () => {
+    output.value =
+      typeof visitorCount === "number"
+        ? new Intl.NumberFormat(language).format(visitorCount)
+        : t(visitorCount);
+  };
+  onLanguageChange(updateVisitors);
   if (
     location.origin !== pagesHome.origin ||
     ![pagesHome.pathname, `${pagesHome.pathname}index.html`].includes(
@@ -64,7 +84,8 @@ export async function loadVisitorCount(output) {
     )
   )
     return;
-  output.value = "加载中";
+  visitorCount = "加载中";
+  updateVisitors();
   const headers = { "x-bsz-referer": pagesHome.href };
   try {
     const identity = localStorage.getItem(visitorIdentityKey);
@@ -88,7 +109,7 @@ export async function loadVisitorCount(output) {
     const visitors = data?.page_uv;
     if (!success || !Number.isSafeInteger(visitors) || visitors < 0)
       throw new Error();
-    output.value = new Intl.NumberFormat("zh-CN").format(visitors);
+    visitorCount = visitors;
     const identity = response.headers.get("Set-Bsz-Identity");
     try {
       if (identity) localStorage.setItem(visitorIdentityKey, identity);
@@ -96,8 +117,9 @@ export async function loadVisitorCount(output) {
       // Keep displaying the received count if storage is blocked.
     }
   } catch {
-    output.value = "暂不可用";
+    visitorCount = "暂不可用";
   } finally {
+    updateVisitors();
     clearTimeout(timeout);
   }
 }

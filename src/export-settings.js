@@ -1,3 +1,4 @@
+import { LocalizedError } from "./i18n.js";
 import {
   failureFallTime,
   resultsTransitionTime,
@@ -28,7 +29,7 @@ const frameRates = new Set([24, 30, 60, 90, 120, 144, 240]);
 
 export function checkEncodingSupport() {
   if (typeof VideoEncoder !== "function" || typeof VideoFrame !== "function")
-    throw new Error("当前浏览器不支持 WebCodecs 视频编码。");
+    throw new LocalizedError("当前浏览器不支持 WebCodecs 视频编码。");
 }
 
 export function readVideoSettings(fields, range) {
@@ -37,16 +38,18 @@ export function readVideoSettings(fields, range) {
   const fps = Number(fields.fps);
   const preset = presets[fields.preset];
   if (!width || !frameRates.has(fps) || !preset)
-    throw new Error("请选择分辨率、帧率和编码预设。");
+    throw new LocalizedError("请选择分辨率、帧率和编码预设。");
   const start =
     fields.start === "" ? range.begin : Math.round(Number(fields.start) * 1000);
   const end =
     fields.end === "" ? range.end : Math.round(Number(fields.end) * 1000);
   if (!(start >= range.begin && end <= range.end && start < end))
-    throw new Error("请选择回放范围内的起点与终点，且终点需晚于起点。");
+    throw new LocalizedError(
+      "请选择回放范围内的起点与终点，且终点需晚于起点。",
+    );
   const results = Number(fields.results);
   if (!Number.isFinite(results) || results < 0 || results > 20)
-    throw new Error("片尾结算需在 0–20 秒之间。");
+    throw new LocalizedError("片尾结算需在 0–20 秒之间。");
   const bitrate =
     fields.bitrate === ""
       ? Math.min(
@@ -59,9 +62,9 @@ export function readVideoSettings(fields, range) {
       : Math.round(Number(fields.bitrate) * 1_000_000);
   const keyframe = Number(fields.keyframe);
   if (!(bitrate >= 300_000 && bitrate <= 180_000_000))
-    throw new Error("视频码率需在 0.3–180 Mbps 之间。");
+    throw new LocalizedError("视频码率需在 0.3–180 Mbps 之间。");
   if (!(keyframe >= 0.5 && keyframe <= 10))
-    throw new Error("关键帧间隔需在 0.5–10 秒之间。");
+    throw new LocalizedError("关键帧间隔需在 0.5–10 秒之间。");
   const codecs = fields.codec === "auto" ? preset.codecs : [fields.codec];
   const originalSpeed = fields.originalSpeed === "on";
   const rate = originalSpeed ? 1 : range.rate;

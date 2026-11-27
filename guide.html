@@ -18,11 +18,30 @@
   </head>
   <body>
     <main class="guide-page">
-      <a class="site-link" href="./">← osu!mania 回放渲染器</a>
+      <header class="guide-header">
+        <a class="site-link" href="./">← osu!mania 回放渲染器</a>
+        <label class="language-picker" hidden>
+          <span>语言</span>
+          <span class="field-picker">
+            <select class="field-select" data-language-picker>
+              <option value="auto">跟随系统</option>
+              <option value="zh-CN" lang="zh-CN">简体中文</option>
+              <option value="en" lang="en">English</option>
+            </select>
+          </span>
+        </label>
+      </header>
       <h1>osu!mania 回放入门指南</h1>
-      <article class="markdown-body">
+      <article class="markdown-body" lang="zh-CN" data-document-lang="zh-CN">
         <!-- doc:guide -->
       </article>
+      <article class="markdown-body" lang="en" data-document-lang="en" hidden>
+        <!-- doc:guide.en -->
+      </article>
     </main>
+    <script type="module">
+      import { setupLanguage } from "./src/locale-controls.js";
+      setupLanguage();
+    </script>
   </body>
 </html>

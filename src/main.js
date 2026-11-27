@@ -1,5 +1,7 @@
+import { errorText, language, LocalizedError, t } from "./i18n.js";
 import "./style.css";
 import "./stable.css";
+import { onLanguageChange, setupLanguage } from "./locale-controls.js";
 import { ReplayClock } from "./clock.js";
 import {
   failureAudio,
@@ -50,6 +52,7 @@ import {
   skinRankingNumber,
 } from "./skin-display.js";
 
+setupLanguage();
 const byId = (key) => document.getElementById(key);
 const app = byId("app");
 const siteDocs = byId("site-docs");
@@ -128,7 +131,9 @@ let backFrameTime = 0;
 let backSprite;
 let healthSprite = null;
 let resultDetails = null;
+let resultMap = null;
 let computedResults = false;
+let statusMessage = "";
 let previewNoticeTimer;
 let nextControlsPaint = 0;
 let nextOffsetPaint = 0;
@@ -141,10 +146,14 @@ const diagnostics = createDiagnostics(
   diagnosticsButton,
   () => {
     const batches = renderer.surface.drawCalls;
-    const surface = `${renderer.backend} · ${stage.width}×${stage.height}${batches === undefined ? "" : ` · ${batches} 批`}`;
-    if (!model) return `${surface} · 等待回放`;
-    const state = showingResults ? "成绩" : clock.playing ? "播放" : "暂停";
-    const source = clock.mediaPlaying ? "音频时钟" : "画面时钟";
+    const resolution = `${renderer.backend} · ${stage.width}×${stage.height}`;
+    const surface =
+      batches === undefined
+        ? resolution
+        : `${resolution} · ${t("{count} 批", { count: batches })}`;
+    if (!model) return `${surface} · ${t("等待回放")}`;
+    const state = t(showingResults ? "成绩" : clock.playing ? "播放" : "暂停");
+    const source = t(clock.mediaPlaying ? "音频时钟" : "画面时钟");
     const position = Number(controls.progress.value);
     return `${surface} · ${state} · ${(position / 1000).toFixed(3)} s\n${source} · ${clock.rate.toFixed(2)}× · ${skinProfile.value}`;
   },
@@ -199,19 +208,30 @@ function toggleClean() {
   preview.reset();
 }
 
+function renderStatus() {
+  const message =
+    typeof statusMessage === "function"
+      ? statusMessage()
+      : statusMessage instanceof Error
+        ? errorText(statusMessage)
+        : t(statusMessage);
+  byId("status").textContent = message;
+  const notice = byId("preview-notice");
+  if (!notice.hidden) notice.textContent = message;
+  return message;
+}
+
 function setStatus(message, error = false) {
-  const home = byId("status");
-  home.textContent = message;
-  home.dataset.error = String(error);
+  statusMessage = message;
+  byId("status").dataset.error = String(error);
   const notice = byId("preview-notice");
   clearTimeout(previewNoticeTimer);
   notice.hidden = !model || !error;
   if (!notice.hidden) {
-    notice.textContent = message;
     notice.dataset.error = "true";
     previewNoticeTimer = setTimeout(() => (notice.hidden = true), 6500);
   }
-  diagnostics.log(error ? "error" : "info", message);
+  diagnostics.log(error ? "error" : "info", renderStatus());
 }
 
 function resource(data, type) {
@@ -265,8 +285,12 @@ function showResults(show, duringTransition = false) {
   if (!show) hideRankingCursor();
   controls.hud.hidden = show || !model;
   byId("stable-social").hidden = !show;
-  controls.resultsButton.textContent = show ? "返回画面" : "成绩";
+  updateResultsButton();
   updatePlayButton();
+}
+
+function updateResultsButton() {
+  controls.resultsButton.textContent = t(showingResults ? "返回画面" : "成绩");
 }
 
 function drawHealthGraph(life) {
@@ -296,29 +320,51 @@ function drawHealthGraph(life) {
 
 function populateResults(replay, map, background) {
   resultDetails = replay;
+  resultMap = map;
   computedResults = Boolean(model && model.simulation.failureTime === null);
   byId("result-art").style.backgroundImage = background
     ? `url("${background}")`
     : "";
-  byId("result-title").textContent = titleFor(map);
+  updateResultText();
+  byId("result-recomputed").disabled = !model;
+  updateResultNumbers();
+  drawHealthGraph(replay.life);
+}
+
+function updateResultText() {
+  if (!resultDetails) return;
+  const replay = resultDetails;
+  const map = resultMap;
+  byId("result-title").textContent =
+    model || map.metadata.Title ? titleFor(map) : t("谱面待导入");
   const date = Number.isFinite(replay.date.valueOf())
-    ? `${new Intl.DateTimeFormat("zh-CN", {
+    ? new Intl.DateTimeFormat(language, {
         year: "numeric",
         month: "2-digit",
         day: "2-digit",
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
-      }).format(replay.date)}`
+      }).format(replay.date)
     : "";
   byId("result-creator").textContent = map.metadata.Creator
-    ? `Beatmap by ${map.metadata.Creator}`
+    ? t("谱师：{creator}", { creator: map.metadata.Creator })
     : "";
-  byId("result-byline").textContent =
-    `Played by ${replay.player}${date ? ` on ${date}.` : ""}`;
-  byId("result-recomputed").disabled = !model;
-  updateResultNumbers();
-  drawHealthGraph(replay.life);
+  byId("result-byline").textContent = t(
+    date ? "玩家：{player}　时间：{date}" : "玩家：{player}",
+    {
+      player: replay.player,
+      date,
+    },
+  );
+}
+
+function updateResultLabel() {
+  if (!resultDetails) return;
+  controls.results.setAttribute(
+    "aria-label",
+    t(model && computedResults ? "回放结算 · 引擎重算" : "回放结算 · 回放记录"),
+  );
 }
 
 function updateResultNumbers() {
@@ -363,10 +409,7 @@ function updateResultNumbers() {
     String(Boolean(simulation)),
   );
   controls.results.dataset.recomputed = String(Boolean(simulation));
-  controls.results.setAttribute(
-    "aria-label",
-    simulation ? "回放结算 · 引擎重算" : "回放结算 · 回放记录",
-  );
+  updateResultLabel();
   const grid = byId("result-hits");
   grid.textContent = "";
   for (const [index, result] of rankingHitOrder.entries()) {
@@ -499,7 +542,7 @@ function stopFailureAudio() {
 }
 
 function updatePlayButton() {
-  const label = clock.playing ? "暂停" : "播放";
+  const label = t(clock.playing ? "暂停" : "播放");
   controls.play.dataset.playing = String(clock.playing);
   controls.play.setAttribute("aria-label", label);
   controls.play.title = label;
@@ -574,6 +617,7 @@ function resetPlayer() {
   model = null;
   skinDisplay = null;
   resultDetails = null;
+  resultMap = null;
   renderer.set(null, null);
   clock.load("", 0, 0, 1);
   assetUrls.forEach((url) => URL.revokeObjectURL(url));
@@ -635,7 +679,7 @@ function applySkin(assets, overlay, sounds) {
     : null;
   backAnimationStart = null;
   rankingBack.classList.toggle("skinned-back", Boolean(customBack));
-  rankingBack.setAttribute("aria-label", "返回");
+  rankingBack.setAttribute("aria-label", t("返回"));
   rankingBack.style.setProperty("--back-width", customBack?.width || 0);
   rankingBack.style.setProperty("--back-height", customBack?.height || 0);
   paintRankingBack(customBack || overlay.art.get("menu-back"));
@@ -665,12 +709,7 @@ function applySkin(assets, overlay, sounds) {
       if (option) {
         badge.type = "button";
         badge.dataset.modOption = option;
-        const title =
-          option === "fullFlashlightView"
-            ? "切换 FL 视野"
-            : `切换 ${label} 变速`;
-        badge.title = title;
-        badge.setAttribute("aria-label", title);
+        badge.dataset.mod = label;
         badge.addEventListener("click", () => controls[option].click());
       }
       target.append(badge);
@@ -682,11 +721,18 @@ function applySkin(assets, overlay, sounds) {
 function syncModControls() {
   byId("flashlight-option").hidden = !(model.replay.mods & FLASHLIGHT);
   byId("original-speed-option").hidden = model.effects.rate === 1;
-  for (const button of byId("hud-mod").querySelectorAll("[data-mod-option]"))
+  for (const button of byId("hud-mod").querySelectorAll("[data-mod-option]")) {
+    const title =
+      button.dataset.modOption === "fullFlashlightView"
+        ? t("切换 FL 视野")
+        : t("切换 {mod} 变速", { mod: button.dataset.mod });
+    button.title = title;
+    button.setAttribute("aria-label", title);
     button.setAttribute(
       "aria-pressed",
       String(!controls[button.dataset.modOption].checked),
     );
+  }
 }
 
 function previewRate() {
@@ -697,7 +743,7 @@ function previewRate() {
 function updatePreviewAudioStatus() {
   byId("preview-audio-status").textContent =
     clock.url && !clock.mediaRateAccepted
-      ? "此倍速下音乐暂停，回放画面继续播放。"
+      ? t("此倍速下音乐暂停，回放画面继续播放。")
       : "";
 }
 
@@ -706,7 +752,7 @@ function updatePreviewRate() {
   stopFailureAudio();
   clock.setRate(previewRate());
   updatePreviewAudioStatus();
-  diagnostics.log("debug", "播放倍速", clock.rate);
+  diagnostics.log("debug", t("播放倍速"), clock.rate);
 }
 
 function paintHealth(sprite) {
@@ -762,7 +808,13 @@ async function installModel(task, archive, source) {
   diagnostics.log(
     "info",
     titleFor(map),
-    `${map.keys}K · ${simulation.notes.length} 个音符 · ${replay.frames.length} 个输入帧 · ${playableAudio ? playableAudio.type : "无音乐"} · ${sounds.events.length} 个音效事件`,
+    [
+      `${map.keys}K`,
+      t("{notes} 个音符", { notes: simulation.notes.length }),
+      t("{frames} 个输入帧", { frames: replay.frames.length }),
+      playableAudio ? playableAudio.type : t("无音乐"),
+      t("{count} 个音效事件", { count: sounds.events.length }),
+    ].join(" · "),
   );
   model = nextModel;
   renderer.scrollSpeed = null;
@@ -785,8 +837,8 @@ async function installModel(task, archive, source) {
   if (simulation.failureTime !== null)
     diagnostics.log(
       "info",
-      "回放失败",
-      `${end} ms · 输入结束于 ${replay.endTime} ms`,
+      t("回放失败"),
+      `${end} ms · ${t("输入结束于 {time} ms", { time: replay.endTime })}`,
     );
   clock.load(song, begin, end, previewRate(), !(replay.mods & NIGHTCORE));
   updatePreviewAudioStatus();
@@ -807,7 +859,11 @@ async function installModel(task, archive, source) {
   byId("track-title").textContent = titleFor(map);
   byId("track-title").title = byId("track-title").textContent;
   populateResults(replay, map, background);
-  setStatus(`${source} · MD5 已匹配${song ? "" : " · 谱面包缺少音频"}`);
+  setStatus(() =>
+    [t(source), t("MD5 已匹配"), ...(song ? [] : [t("谱面包缺少音频")])].join(
+      " · ",
+    ),
+  );
   showResults(false);
   paint();
 }
@@ -835,13 +891,13 @@ async function findMap(task, setId) {
 
 function showMapError(task, error) {
   if (current !== task) return;
-  setStatus(error.message, true);
+  setStatus(error, true);
   if (model) return;
   mapRecovery.hidden = false;
   populateResults(
     task.replay,
     {
-      metadata: { Title: task.label || "谱面待导入" },
+      metadata: { Title: task.label },
       first: 0,
       last: task.replay.endTime,
     },
@@ -861,12 +917,13 @@ async function selectReplay(read, label) {
     await findMap(task);
   } catch (error) {
     if (current === task)
-      setStatus(error.message || "回放文件无法读取。", true);
+      setStatus(() => errorText(error) || t("回放文件无法读取。"), true);
   }
 }
 
 function mapArchive(file) {
-  if (file.size > MAX_BEATMAP_PACKAGE) throw new Error("谱面包超过 256 MiB。");
+  if (file.size > MAX_BEATMAP_PACKAGE)
+    throw new LocalizedError("谱面包超过 256 MiB。");
   return {
     name: file.name,
     async read(hash) {
@@ -876,7 +933,7 @@ function mapArchive(file) {
 }
 
 function folderName(files) {
-  return files[0].webkitRelativePath?.split("/")[0] || "本地文件夹";
+  return files[0].webkitRelativePath?.split("/")[0] || t("本地文件夹");
 }
 
 async function importMap(source) {
@@ -884,7 +941,7 @@ async function importMap(source) {
   const { replay, label } = current;
   const task = nextTask(replay);
   task.label = label;
-  setStatus(`正在匹配「${source.name}」中的谱面…`);
+  setStatus(() => t("正在匹配「{name}」中的谱面…", { name: source.name }));
   try {
     const archive = await source.read(replay.hash);
     await installModel(task, archive, "导入的谱面");
@@ -897,7 +954,7 @@ async function setSkin(next, custom) {
   const revision = ++skinRevision;
   skin = next;
   next.fallback = custom ? defaultSkin : null;
-  diagnostics.log("info", "皮肤", skin.name);
+  diagnostics.log("info", t("皮肤"), custom ? skin.name : t("内置皮肤"));
   selectedCustomSkin = custom;
   updateSkinControls();
   const activeModel = model;
@@ -915,17 +972,17 @@ async function setSkin(next, custom) {
 }
 
 function updateSkinControls() {
-  const name = selectedCustomSkin ? skin.name : "内置皮肤";
-  const saveError = skinSaveFailed ? "浏览器无法保存皮肤" : "";
-  const status = skinSaved ? "已保存在此浏览器" : saveError;
+  const name = selectedCustomSkin ? skin.name : t("内置皮肤");
+  const saveError = skinSaveFailed ? t("浏览器无法保存皮肤") : "";
+  const status = skinSaved ? t("已保存在此浏览器") : saveError;
   byId("skin-name").textContent = name;
   const homeSkinName = byId("home-skin-name");
   homeSkinName.textContent =
     selectedCustomSkin && status ? `${name} · ${status}` : name;
   homeSkinName.title = homeSkinName.textContent;
-  byId("home-skin-picker").textContent = selectedCustomSkin
-    ? "更换皮肤"
-    : "导入皮肤";
+  byId("home-skin-picker").textContent = t(
+    selectedCustomSkin ? "更换皮肤" : "导入皮肤",
+  );
   byId("skin-storage-status").textContent = saveError;
   byId("reset-skin").hidden = !selectedCustomSkin;
 }
@@ -949,7 +1006,7 @@ function saveSkinPreference() {
       if (write !== pendingSkinWrite) return;
       skinSaveFailed = true;
       updateSkinControls();
-      diagnostics.log("warn", "皮肤缓存写入失败");
+      diagnostics.log("warn", t("皮肤缓存写入失败"));
     },
   );
 }
@@ -972,7 +1029,7 @@ async function importSkin(source, label) {
     saveSkinPreference();
     await applied;
   } catch (error) {
-    if (selection === skinSelection) setStatus(error.message, true);
+    if (selection === skinSelection) setStatus(error, true);
   }
 }
 
@@ -992,7 +1049,7 @@ async function restoreSkin() {
     skinSaved = true;
     await setSkin(next, true);
   } catch (error) {
-    diagnostics.log("warn", "皮肤缓存读取失败", error);
+    diagnostics.log("warn", t("皮肤缓存读取失败"), error);
   }
 }
 
@@ -1029,7 +1086,7 @@ function togglePlay() {
     clock.play();
   }
   updatePlayButton();
-  diagnostics.log("info", clock.playing ? "播放回放" : "暂停回放");
+  diagnostics.log("info", t(clock.playing ? "播放回放" : "暂停回放"));
   paint();
 }
 
@@ -1038,7 +1095,7 @@ for (const input of ["replay-file", "map-file", "skin-file"]) {
     const files = [...event.target.files];
     event.target.value = "";
     if (files.length)
-      void routeFiles(files).catch((error) => setStatus(error.message, true));
+      void routeFiles(files).catch((error) => setStatus(error, true));
   });
 }
 for (const [input, open] of [
@@ -1059,25 +1116,30 @@ for (const [input, open] of [
   byId(input).addEventListener("change", (event) => {
     const files = [...event.target.files];
     event.target.value = "";
-    if (files.length)
-      void open(files).catch((error) => setStatus(error.message, true));
+    if (files.length) void open(files).catch((error) => setStatus(error, true));
   });
 }
 for (const id of ["choose-replay", "open-replay"]) {
   byId(id).addEventListener("click", () => byId("replay-file").click());
 }
 let importKind;
+function updateImportText() {
+  if (!importKind) return;
+  const importingMap = importKind === "map";
+  byId("import-title").textContent = t(
+    importingMap ? "导入本地谱面" : "导入皮肤",
+  );
+  byId("import-hint").textContent = t(
+    importingMap ? "支持 .osz 或原始谱面文件夹" : "压缩包支持 .osk 和 .zip",
+  );
+}
+
 for (const button of app.querySelectorAll("[data-import]")) {
   button.addEventListener("click", () => {
     importKind = button.dataset.import;
     const importingMap = importKind === "map";
     if (importingMap && mapRecovery.hidden) return;
-    byId("import-title").textContent = importingMap
-      ? "导入本地谱面"
-      : "导入皮肤";
-    byId("import-hint").textContent = importingMap
-      ? "支持 .osz 或原始谱面文件夹"
-      : "压缩包支持 .osk 和 .zip";
+    updateImportText();
     byId("skin-preferences").hidden = importingMap;
     importDialog.showModal();
   });
@@ -1108,7 +1170,7 @@ app.addEventListener("drop", (event) => {
   drop.classList.remove("active");
   if (importDialog.open || exportDialog.open || siteDocs.open) return;
   void routeFiles(event.dataTransfer.files).catch((error) =>
-    setStatus(error.message, true),
+    setStatus(error, true),
   );
 });
 
@@ -1149,7 +1211,7 @@ controls.progress.addEventListener("input", () => {
   paint();
 });
 controls.progress.addEventListener("change", () =>
-  diagnostics.log("debug", "定位", `${controls.progress.value} ms`),
+  diagnostics.log("debug", t("定位"), `${controls.progress.value} ms`),
 );
 controls.originalSpeed.addEventListener("change", () => {
   if (!model) return;
@@ -1165,13 +1227,17 @@ controls.fullFlashlightView.addEventListener("change", () => {
   paint();
 });
 skinProfile.addEventListener("change", () => {
-  diagnostics.log("info", "皮肤兼容", skinProfile.value);
+  diagnostics.log("info", t("皮肤兼容"), skinProfile.value);
   updateResultNumbers();
   paint();
 });
 audio.addEventListener("error", () => {
   if (audio.error)
-    diagnostics.log("error", "音频", audio.error.message || audio.error.code);
+    diagnostics.log(
+      "error",
+      t("音频"),
+      audio.error.message || audio.error.code,
+    );
 });
 function toggleDiagnostics() {
   if (!diagnostics.enabled && app.classList.contains("clean-frame"))
@@ -1281,11 +1347,12 @@ byId("fullscreen").addEventListener("click", async () => {
     setStatus("此浏览器无法进入全屏。", true);
   }
 });
-document.addEventListener("fullscreenchange", () => {
-  const label = document.fullscreenElement ? "退出全屏" : "全屏";
+function updateFullscreenButton() {
+  const label = t(document.fullscreenElement ? "退出全屏" : "全屏");
   byId("fullscreen").setAttribute("aria-label", label);
   byId("fullscreen").title = label;
-});
+}
+document.addEventListener("fullscreenchange", updateFullscreenButton);
 document.addEventListener("keydown", (event) => {
   if (siteDocs.open || importDialog.open || exportDialog.open) return;
   if (event.key === "Escape") {
@@ -1365,7 +1432,7 @@ rememberSkin.addEventListener("change", () => {
 async function loadDefaultAssets() {
   try {
     const response = await fetch("./default-skin/manifest.json");
-    if (!response.ok) throw new Error("缺少内置皮肤清单。");
+    if (!response.ok) throw new LocalizedError("缺少内置皮肤清单。");
     const manifest = await response.json();
     defaultSkin = await Skin.fromLocal(manifest.files, "./default-skin/");
     if (typeof FontFace === "function") {
@@ -1389,7 +1456,10 @@ async function loadDefaultAssets() {
     }
     await setSkin(selectedCustomSkin ? skin : defaultSkin, selectedCustomSkin);
   } catch (error) {
-    setStatus(`内置皮肤无法载入：${error.message}`, true);
+    setStatus(
+      () => t("内置皮肤无法载入：{error}", { error: errorText(error) }),
+      true,
+    );
   }
 }
 
@@ -1413,7 +1483,7 @@ async function localExamples() {
       button.addEventListener("click", () => {
         void selectReplay(async () => {
           const source = await fetch(`./__local/replay/${index}`);
-          if (!source.ok) throw new Error("工作区样例无法读取。");
+          if (!source.ok) throw new LocalizedError("工作区样例无法读取。");
           return source.arrayBuffer();
         }, sample.title);
       });
@@ -1421,7 +1491,10 @@ async function localExamples() {
       byId("sample-panel").hidden = false;
     });
   } catch (error) {
-    setStatus(`工作区样例无法载入：${error.message}`, true);
+    setStatus(
+      () => t("工作区样例无法载入：{error}", { error: errorText(error) }),
+      true,
+    );
   }
 }
 
@@ -1439,6 +1512,19 @@ if (typeof ResizeObserver === "function") {
   });
   observer.observe(display);
 }
+onLanguageChange(() => {
+  renderStatus();
+  updatePlayButton();
+  updateResultsButton();
+  updateFullscreenButton();
+  updateResultText();
+  updateResultLabel();
+  updateSkinControls();
+  updateImportText();
+  updatePreviewAudioStatus();
+  rankingBack.setAttribute("aria-label", t("返回"));
+  if (model) syncModControls();
+});
 void loadDefaultAssets();
 setupSiteDocs(siteDocs);
 void loadRepositoryStars(byId("github-repository"), byId("github-stars"));

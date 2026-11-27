@@ -1,3 +1,4 @@
+import { LocalizedError } from "./i18n.js";
 import {
   floatsPerVertex,
   quadIndices,
@@ -273,7 +274,7 @@ export function makeSurface(canvas, width, height, { gpuOnly = false } = {}) {
         isSoftwareRenderer(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)))
     ) {
       gl?.getExtension("WEBGL_lose_context")?.loseContext();
-      throw new Error("浏览器无法建立硬件 WebGL 上下文。");
+      throw new LocalizedError("浏览器无法建立硬件 WebGL 上下文。");
     }
   }
   return gl

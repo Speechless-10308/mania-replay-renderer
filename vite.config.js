@@ -14,7 +14,7 @@ import { samples } from "./src/samples.js";
 function siteDocs() {
   const markdown = new MarkdownIt({ html: false });
   const documents = new Map(
-    ["guide", "changelog"].map((name) => [
+    ["guide", "guide.en", "changelog", "changelog.en"].map((name) => [
       name,
       fileURLToPath(new URL(`./docs/${name}.md`, import.meta.url)),
     ]),
@@ -22,8 +22,10 @@ function siteDocs() {
   return {
     name: "site-docs",
     transformIndexHtml(html) {
-      return html.replace(/<!-- doc:(guide|changelog) -->/g, (_, name) =>
-        markdown.render(readFileSync(documents.get(name), "utf8")),
+      return html.replace(/<!-- doc:([\w.]+) -->/g, (token, name) =>
+        documents.has(name)
+          ? markdown.render(readFileSync(documents.get(name), "utf8"))
+          : token,
       );
     },
     handleHotUpdate({ file, server }) {

@@ -46,7 +46,9 @@ npm.cmd run build
 
 每次将提交推送到 `main`，GitHub Actions 会构建并发布网站。仓库的 Pages 发布来源应设为 **GitHub Actions**。也可以在 Actions 页面手动运行 **Deploy GitHub Pages**。
 
-页面会在构建时将 Markdown 渲染为 HTML。首页弹窗和 `guide.html` 共用同一份入门指南。更新日志把新日期的 `##` 小节放在最上方。指南图片可放在 `public/docs/`，在 Markdown 中使用 `./docs/文件名.png` 引用。[入门指南](docs/guide.md) · [更新日志](docs/changelog.md)
+页面会在构建时将 Markdown 渲染为 HTML。首页弹窗和 `guide.html` 共用入门指南。修改指南和更新日志时，同步更新 `docs/` 中对应的中文文件和 `.en.md` 英文文件。更新日志把新日期的 `##` 小节放在最上方。指南图片可放在 `public/docs/`，在 Markdown 中使用 `./docs/文件名.png` 引用。[入门指南](docs/guide.md) · [更新日志](docs/changelog.md)
+
+界面默认跟随浏览器首选语言，其他语言回退为英文。手动选择会保存在当前浏览器。新增或修改中文界面文案时，在 `src/messages-en.js` 同步英文译文。
 
 累计访客由不蒜子根据 GitHub Pages 的正式首页地址估算。本地开发和构建预览不计入统计。如果正式站点更换地址，更新 `src/site-content.js` 中的 `pagesHome`、两页 HTML 中的 `canonical`、`public/sitemap.xml` 和本页的在线入口。[不蒜子文档](https://github.com/soxft/busuanzi/wiki/API)
 

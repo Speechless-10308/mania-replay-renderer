@@ -1,3 +1,4 @@
+import { LocalizedError } from "./i18n.js";
 import { MAX_BEATMAP_PACKAGE, readBeatmapArchive } from "./beatmap.js";
 import { parseFrames, readReplay } from "./format.js";
 import { samples } from "./samples.js";
@@ -9,9 +10,9 @@ const layoutMods = (1 << 21) | (1 << 25) | (7 << 26) | (1 << 24) | (31 << 15);
 export async function loadReplay(buffer) {
   const replay = readReplay(new Uint8Array(buffer));
   if (replay.version >= 30000000)
-    throw new Error("当前版本支持 osu!stable 回放。");
+    throw new LocalizedError("当前版本支持 osu!stable 回放。");
   if (replay.mods & layoutMods)
-    throw new Error(
+    throw new LocalizedError(
       "当前版本支持原版键位和 Mirror，暂不支持改变键位或随机排列的模组。",
     );
   const source = await new Promise((resolve, reject) => {
@@ -22,7 +23,7 @@ export async function loadReplay(buffer) {
       settle(result);
     };
     const timeout = setTimeout(
-      () => finish(reject, new Error("回放解压超时。")),
+      () => finish(reject, new LocalizedError("回放解压超时。")),
       12000,
     );
     worker.onmessage = ({ data }) => {
@@ -31,17 +32,19 @@ export async function loadReplay(buffer) {
       else
         finish(
           reject,
-          new Error(
-            data.error
-              ? `LZMA 解压失败：${data.error}`
-              : "回放帧数据不是文本。",
-          ),
+          data.error
+            ? new LocalizedError("LZMA 解压失败：{error}", {
+                error: data.error,
+              })
+            : new LocalizedError("回放帧数据不是文本。"),
         );
     };
     worker.onerror = (event) =>
       finish(
         reject,
-        new Error(event.message || "浏览器无法启动回放解压线程。"),
+        event.message
+          ? new Error(event.message)
+          : new LocalizedError("浏览器无法启动回放解压线程。"),
       );
     worker.postMessage({ action: 2, cbn: 1, data: replay.compressed });
   });
@@ -79,11 +82,11 @@ async function readArchive(response, hash) {
     Number(response.headers.get("content-length")) > MAX_BEATMAP_PACKAGE ||
     (response.headers.get("content-type") || "").includes("text/html")
   ) {
-    throw new Error("在线地址未返回可读取的谱面包。");
+    throw new LocalizedError("在线地址未返回可读取的谱面包。");
   }
   const buffer = await response.arrayBuffer();
   if (buffer.byteLength > MAX_BEATMAP_PACKAGE)
-    throw new Error("谱面包超过 256 MiB。");
+    throw new LocalizedError("谱面包超过 256 MiB。");
   return { buffer, data: readBeatmapArchive(new Uint8Array(buffer), hash) };
 }
 
@@ -114,7 +117,7 @@ async function resolveSet(hash, signal) {
       );
       const id = Number(parse(data));
       if (!Number.isSafeInteger(id) || id <= 0)
-        throw new Error("没有找到谱面集。");
+        throw new LocalizedError("没有找到谱面集。");
       return id;
     }),
   );
@@ -128,7 +131,7 @@ function firstAvailable(attempts) {
       attempt().then(resolve, () => {
         if (--pending === 0)
           reject(
-            new Error(
+            new LocalizedError(
               "无法在线取得与回放匹配的谱面。可导入谱面包或原谱文件夹。",
             ),
           );
@@ -159,7 +162,7 @@ export async function acquireBeatmap(hash, signal, local, suppliedSet) {
         )
       ).data;
     } catch {
-      if (signal.aborted) throw new Error("谱面加载已取消。");
+      if (signal.aborted) throw new LocalizedError("谱面加载已取消。");
     }
   }
   const requests = new AbortController();

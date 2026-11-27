@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { NIGHTCORE, upperBound } from "./format.js";
 import { findSound, soundFile } from "./sound-assets.js";
 import { nightcoreBeats } from "./nightcore.js";
@@ -191,7 +192,7 @@ export async function prepareReplaySounds(model, skin, log) {
             .then((blob) => blob.arrayBuffer())
             .then((buffer) => context.decodeAudioData(buffer))
             .catch((error) => {
-              log("warn", "音效解码失败", error.message);
+              log("warn", t("音效解码失败"), error.message);
               return null;
             }),
         );
