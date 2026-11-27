@@ -8,11 +8,23 @@ const visitorIdentityKey = "mania-replay-visitor-identity";
 export function setupSiteDocs(dialog) {
   const title = dialog.querySelector("h2");
   const body = dialog.querySelector(".docs-body");
-  for (const button of document.querySelectorAll("[data-open-doc]")) {
-    button.addEventListener("click", () => {
-      title.textContent = button.textContent.trim();
+  for (const trigger of document.querySelectorAll("[data-open-doc]")) {
+    trigger.addEventListener("click", (event) => {
+      if (trigger instanceof HTMLAnchorElement) {
+        if (
+          event.button !== 0 ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          event.altKey ||
+          typeof dialog.showModal !== "function"
+        )
+          return;
+        event.preventDefault();
+      }
+      title.textContent = trigger.textContent.trim();
       for (const article of body.children)
-        article.hidden = article.id !== `doc-${button.dataset.openDoc}`;
+        article.hidden = article.id !== `doc-${trigger.dataset.openDoc}`;
       dialog.showModal();
       body.scrollTop = 0;
     });

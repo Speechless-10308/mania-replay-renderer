@@ -4,7 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#100e16" />
-    <title>osu!mania 回放渲染器</title>
+    <title>osu!mania 回放渲染器 · OSR 在线预览与视频导出</title>
+    <meta
+      name="description"
+      content="在浏览器中打开 osu!stable 的 osu!mania .osr 回放，自动查找匹配谱面，支持自定义皮肤、变速预览和 MP4 或 WebM 视频导出。"
+    />
+    <link
+      rel="canonical"
+      href="https://speechless-10308.github.io/mania-replay-renderer/"
+    />
   </head>
   <body>
     <div class="app" id="app">
@@ -23,7 +31,7 @@
             >
               <span class="icon-upload" aria-hidden="true"></span>
               <span id="drop-label">拖入 .osr 回放</span>
-              <span id="drop-hint">也可点击选取文件</span>
+              <span id="drop-hint">也可点击选取文件，预览回放并导出视频</span>
             </button>
             <p id="status" class="status" role="status"></p>
             <section
@@ -74,13 +82,13 @@
             </div>
             <footer class="home-links">
               <nav class="site-nav" aria-label="网站资料">
-                <button
-                  type="button"
+                <a
+                  class="site-link"
+                  href="./guide.html"
                   data-open-doc="guide"
                   aria-haspopup="dialog"
+                  >入门指南</a
                 >
-                  入门指南
-                </button>
                 <button
                   type="button"
                   data-open-doc="changelog"

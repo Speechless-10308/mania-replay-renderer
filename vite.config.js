@@ -89,6 +89,9 @@ export default defineConfig({
     target: "es2015",
     assetsInlineLimit: 0,
     rolldownOptions: {
+      input: ["index.html", "guide.html"].map((page) =>
+        fileURLToPath(new URL(page, import.meta.url)),
+      ),
       onLog(level, log, handle) {
         // Mediabunny is loaded only after the export form checks WebCodecs and BigInt.
         if (
