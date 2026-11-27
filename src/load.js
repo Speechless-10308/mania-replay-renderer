@@ -1,10 +1,9 @@
-import { readBeatmapArchive } from "./beatmap.js";
+import { MAX_BEATMAP_PACKAGE, readBeatmapArchive } from "./beatmap.js";
 import { parseFrames, readReplay } from "./format.js";
 import { samples } from "./samples.js";
 import decoderUrl from "lzma/src/lzma-d.js?url";
 
 const CACHE = "mania-replay-archives-v1";
-const LIMIT = 256 * 1024 * 1024;
 const layoutMods = (1 << 21) | (1 << 25) | (7 << 26) | (1 << 24) | (31 << 15);
 
 export async function loadReplay(buffer) {
@@ -77,13 +76,14 @@ async function tryFetch(url, parent, read, timeout = 12000) {
 
 async function readArchive(response, hash) {
   if (
-    Number(response.headers.get("content-length")) > LIMIT ||
+    Number(response.headers.get("content-length")) > MAX_BEATMAP_PACKAGE ||
     (response.headers.get("content-type") || "").includes("text/html")
   ) {
     throw new Error("在线地址未返回可读取的谱面包。");
   }
   const buffer = await response.arrayBuffer();
-  if (buffer.byteLength > LIMIT) throw new Error("谱面包超过 256 MiB。");
+  if (buffer.byteLength > MAX_BEATMAP_PACKAGE)
+    throw new Error("谱面包超过 256 MiB。");
   return { buffer, data: readBeatmapArchive(new Uint8Array(buffer), hash) };
 }
 
@@ -128,7 +128,9 @@ function firstAvailable(attempts) {
       attempt().then(resolve, () => {
         if (--pending === 0)
           reject(
-            new Error("无法在线取得与回放匹配的谱面。请导入对应的 .osz。"),
+            new Error(
+              "无法在线取得与回放匹配的谱面。可导入谱面包或原谱文件夹。",
+            ),
           );
       }),
     );

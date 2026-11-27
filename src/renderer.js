@@ -100,6 +100,7 @@ export class ReplayRenderer {
     this.colors = new Map();
     this.bodyTiles = new WeakMap();
     this.scrollSpeed = null;
+    this.scrollDirection = "skin";
     this.fullFlashlightView = false;
   }
 
@@ -139,6 +140,17 @@ export class ReplayRenderer {
     };
   }
 
+  setScrollDirection(direction = "skin") {
+    this.scrollDirection = direction;
+    const stage = this.assets?.stage;
+    const upsideDown =
+      direction === "skin" ? stage?.upsideDown : direction === "up";
+    this.stage =
+      stage && stage.upsideDown !== upsideDown
+        ? { ...stage, upsideDown }
+        : stage;
+  }
+
   set(model, assets) {
     this.bottomAnimation?.dispose();
     this.bottomAnimation = assets?.stage.bottom?.length
@@ -149,6 +161,7 @@ export class ReplayRenderer {
     this.surface.clearTextures();
     this.colors.clear();
     this.assets = assets;
+    this.setScrollDirection(this.scrollDirection);
     this.model = model;
     if (!model) return;
     const scroll = makeScrollMap(model.map);
@@ -331,7 +344,7 @@ export class ReplayRenderer {
         );
         this.rect(
           column.left + 1,
-          stage.upsideDown ? stage.hit - 1 : stage.hit,
+          stage.upsideDown ? HEIGHT - stage.hit - 1.5 : stage.hit,
           column.width - 2,
           1.5,
           column.tint,
@@ -485,7 +498,8 @@ export class ReplayRenderer {
   }
 
   drawComboBursts(time, hit) {
-    const { stage, star, burstSprites, randomBurst } = this.assets;
+    const { star, burstSprites, randomBurst } = this.assets;
+    const { stage } = this;
     const { effects } = this.model;
     const { rate, bursts } = effects;
     const first = upperBound(
@@ -557,7 +571,7 @@ export class ReplayRenderer {
     if (this.model && this.assets) {
       if (fall === null || fall <= 0) this.drawPlayfield(time, state);
       else if (fall < failureFallTime) {
-        this.surface = fallingPlayfield(surface, this.assets.stage, fall);
+        this.surface = fallingPlayfield(surface, this.stage, fall);
         try {
           this.drawPlayfield(time, state);
         } finally {
@@ -580,8 +594,8 @@ export class ReplayRenderer {
   }
 
   drawPlayfield(time, state) {
-    const { surface } = this;
-    const { stage, digits, comboOverlap, comboScale } = this.assets;
+    const { surface, stage } = this;
+    const { digits, comboOverlap, comboScale } = this.assets;
     const { simulation, effects } = this.model;
     const width = stage.end - stage.start;
     const center = stage.start + width / 2;

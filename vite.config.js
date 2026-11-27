@@ -1,7 +1,38 @@
-import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
+import {
+  createReadStream,
+  existsSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import MarkdownIt from "markdown-it";
 import { defineConfig } from "vite";
 import { samples } from "./src/samples.js";
+
+function siteDocs() {
+  const markdown = new MarkdownIt({ html: false });
+  const documents = new Map(
+    ["guide", "changelog"].map((name) => [
+      name,
+      fileURLToPath(new URL(`./docs/${name}.md`, import.meta.url)),
+    ]),
+  );
+  return {
+    name: "site-docs",
+    transformIndexHtml(html) {
+      return html.replace(/<!-- doc:(guide|changelog) -->/g, (_, name) =>
+        markdown.render(readFileSync(documents.get(name), "utf8")),
+      );
+    },
+    handleHotUpdate({ file, server }) {
+      if (![...documents.values()].includes(resolve(file))) return;
+      server.ws.send({ type: "full-reload", path: "*" });
+      return [];
+    },
+  };
+}
 
 function localSamples() {
   const assets = new Map();
@@ -53,7 +84,7 @@ function localSamples() {
 
 export default defineConfig({
   base: "./",
-  plugins: [localSamples()],
+  plugins: [siteDocs(), localSamples()],
   build: {
     target: "es2015",
     assetsInlineLimit: 0,

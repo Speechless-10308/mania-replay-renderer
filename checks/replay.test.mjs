@@ -19,6 +19,7 @@ import {
   makeScrollMap,
   parseBeatmap,
   readBeatmapArchive,
+  readBeatmapFolder,
 } from "../src/beatmap.js";
 import {
   accuracy,
@@ -45,7 +46,7 @@ import {
 import { prepareReplayEffects } from "../src/replay-effects.js";
 import { noteSamples, replaySampleEvents } from "../src/replay-sounds.js";
 import { samples } from "../src/samples.js";
-import { Skin } from "../src/skin.js";
+import { Skin, skinFolderAssets } from "../src/skin.js";
 import {
   loadSkinDisplay,
   numberGlyphs,
@@ -336,6 +337,51 @@ test("archives match exact contents and load media relative to the selected map"
     ],
   );
   assert.equal(makeScrollMap(map).position(1600), 1700);
+});
+
+function folderFile(path, data) {
+  return Object.assign(new File([data], path.split("/").pop()), {
+    webkitRelativePath: path,
+  });
+}
+
+test("local beatmap folders match unmodified bytes and resolve nested and root media", async () => {
+  const original = new TextEncoder().encode(mapText);
+  const files = [
+    folderFile("song/nested/test.osu", original),
+    folderFile("song/nested/Test.mp3", new Uint8Array([1])),
+    folderFile("song/back,ground.png", new Uint8Array([2])),
+  ];
+  const loaded = await readBeatmapFolder(files, checksum(original));
+  assert.equal(loaded.map.keys, 4);
+  assert.deepEqual([...loaded.audio], [1]);
+  assert.deepEqual([...loaded.background], [2]);
+  const edited = folderFile(
+    "song/nested/test.osu",
+    `${mapText}\n// re-exported`,
+  );
+  await assert.rejects(readBeatmapFolder([edited], checksum(original)), /MD5/);
+});
+
+test("skin folders restore nested assets using stored relative paths", async () => {
+  const entries = skinFolderAssets([
+    folderFile("skin/skin.ini", "[General]\nName: Folder skin"),
+    folderFile("skin/mania/key@2x.png", new Uint8Array([7])),
+    folderFile("skin/normal-hitnormal.wav", new Uint8Array([3])),
+    folderFile("skin/readme.txt", "not a skin asset"),
+  ]);
+  const restored = await Skin.fromFolder(structuredClone(entries));
+  assert.equal(restored.name, "Folder skin");
+  assert.equal(entries.length, 3);
+  assert.equal((await restored.files.get("mania/key@2x")()).size, 1);
+  assert.deepEqual(
+    [
+      ...new Uint8Array(
+        await restored.sounds.get("normal-hitnormal.wav")().arrayBuffer(),
+      ),
+    ],
+    [3],
+  );
 });
 
 test("out-of-order sentinel frames and RNG seed do not become key presses", () => {

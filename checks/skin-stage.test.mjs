@@ -1,8 +1,37 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { HEIGHT, ReplayRenderer } from "../src/renderer.js";
 import { Skin } from "../src/skin.js";
 import { SkinAnimation } from "../src/skin-animation.js";
 import { loadSkinDisplay } from "../src/skin-display.js";
+
+test("scroll direction overrides the active stage without changing the skin", async () => {
+  const skin = new Skin("[Mania]\nKeys: 4\nUpsideDown: 1\nHitPosition: 392");
+  const stage = await skin.stage(4);
+  const renderer = new ReplayRenderer(null, {
+    surface: { clearTextures() {} },
+  });
+  renderer.set(null, { stage });
+  assert.equal(renderer.stage, stage);
+  assert.equal(renderer.stage.upsideDown, true);
+  renderer.setScrollDirection("down");
+  assert.equal(renderer.stage.upsideDown, false);
+  assert.equal(stage.upsideDown, true);
+  renderer.setScrollDirection("up");
+  const fallback = await new Skin().stage(4);
+  renderer.set(null, { stage: fallback });
+  assert.equal(renderer.stage.upsideDown, true);
+
+  const rectangles = [];
+  renderer.rect = (...geometry) => rectangles.push(geometry);
+  renderer.drawKeys(renderer.stage, 0);
+  assert.equal(rectangles[0][1], 0);
+  assert.equal(rectangles[1][1] + rectangles[1][3], HEIGHT - fallback.hit);
+
+  renderer.setScrollDirection("skin");
+  assert.equal(renderer.stage, fallback);
+  assert.equal(renderer.stage.upsideDown, false);
+});
 
 test("stable caps individual lane widths before applying signed column gaps", async () => {
   const skin = new Skin(`[Mania]

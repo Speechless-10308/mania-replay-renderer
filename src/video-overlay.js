@@ -257,7 +257,7 @@ export function createVideoOverlay(renderer, snapshot, settings) {
     (settings.resultFrames ?? settings.totalFrames > settings.gameplayFrames)
       ? resultScreen(snapshot, numbers, image, bar)
       : null;
-  const { stage } = snapshot.model.assets;
+  const { stage } = renderer;
   const lifeX = stage.end / scale + 2;
   const upsideDown = stage.upsideDown;
   const lifeBackground = skin.art.get("scorebar-bg");

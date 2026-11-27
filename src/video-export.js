@@ -215,7 +215,7 @@ export async function exportReplay(
   snapshot,
   settings,
   plan,
-  { signal, onProgress, file },
+  { signal, onProgress, fileStream },
 ) {
   const { codec, format, audioCodec } = plan;
   const canvas = document.createElement("canvas");
@@ -224,7 +224,6 @@ export async function exportReplay(
   let surface;
   let renderer;
   let output;
-  let fileStream;
   let pendingCancel;
   let audioWork;
   let failure;
@@ -254,12 +253,12 @@ export async function exportReplay(
     }
     renderer.scrollSpeed = snapshot.scrollSpeed;
     renderer.fullFlashlightView = settings.fullFlashlightView;
+    renderer.setScrollDirection(snapshot.scrollDirection);
     renderer.set(snapshot.model, snapshot.model.assets);
     await document.fonts?.ready;
     check();
     const overlay = createVideoOverlay(renderer, snapshot, settings);
     check();
-    if (file) fileStream = await file.createWritable();
     // The muxer closes its target on both success and cancellation.
     // Commit the user's file only after finalization and frame-count validation.
     const target = fileStream
@@ -357,7 +356,7 @@ export async function exportReplay(
         `硬件编码器输出了 ${packets} 帧，预期 ${settings.totalFrames} 帧。`,
       );
     if (fileStream) await fileStream.close();
-    return file ? null : new Blob([target.buffer], { type: format.mime });
+    return fileStream ? null : new Blob([target.buffer], { type: format.mime });
   } catch (error) {
     await cancelOutput();
     if (fileStream) await fileStream.abort().catch(() => {});

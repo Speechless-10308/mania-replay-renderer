@@ -3,54 +3,46 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#111418" />
-    <title>osu!mania 回放</title>
+    <meta name="theme-color" content="#100e16" />
+    <title>osu!mania 回放渲染器</title>
   </head>
   <body>
     <div class="app" id="app">
-      <header class="app-header">
-        <h1>
-          <span class="mark" aria-hidden="true"
-            ><i></i><i></i><i></i><i></i
-          ></span>
-          osu!mania 回放
-        </h1>
-        <div class="preview-heading" id="preview-heading" hidden>
-          <button
-            id="open-replay"
-            class="icon-button"
-            type="button"
-            aria-label="打开其他回放"
-            title="打开其他回放"
-          >
-            <span class="icon-folder" aria-hidden="true"></span>
-          </button>
-          <strong id="track-title"></strong>
-        </div>
-      </header>
-
       <main class="layout">
-        <section id="welcome" class="welcome" aria-label="导入回放">
+        <section id="welcome" class="welcome" aria-labelledby="home-title">
           <div class="home-content">
-            <div class="drop" id="drop">
+            <h1 id="home-title" class="home-title">
+              osu!mania <span>回放渲染器</span>
+            </h1>
+            <button
+              class="drop"
+              id="choose-replay"
+              type="button"
+              aria-labelledby="drop-label"
+              aria-describedby="drop-hint"
+            >
               <span class="icon-upload" aria-hidden="true"></span>
-              <h2>拖入 .osr 回放</h2>
-              <p>可一并拖入 .osz 谱面</p>
-              <button class="primary" id="choose-replay" type="button">
-                选择文件
-              </button>
-            </div>
-            <div class="home-skin">
-              <div>
-                <h3>皮肤</h3>
-                <p id="home-skin-name">内置皮肤</p>
-              </div>
-              <button id="home-skin-picker" type="button">上传皮肤</button>
-            </div>
+              <span id="drop-label">拖入 .osr 回放</span>
+              <span id="drop-hint">也可点击选取文件</span>
+            </button>
             <p id="status" class="status" role="status"></p>
-            <div id="map-recovery" class="map-recovery" hidden>
-              <button id="choose-map" type="button">选择谱面包</button>
-              <button id="show-recorded" type="button">查看回放成绩</button>
+            <section
+              id="map-recovery"
+              class="map-recovery"
+              aria-label="找不到匹配的谱面"
+              hidden
+            >
+              <div class="recovery-actions">
+                <button
+                  class="primary"
+                  type="button"
+                  data-import="map"
+                  aria-haspopup="dialog"
+                >
+                  导入本地谱面
+                </button>
+                <button id="show-recorded" type="button">查看回放成绩</button>
+              </div>
               <details>
                 <summary>指定在线谱面集</summary>
                 <form id="set-form" class="set-form">
@@ -65,7 +57,59 @@
                   <button type="submit">加载</button>
                 </form>
               </details>
+            </section>
+            <div class="home-skin">
+              <span class="home-skin-label">皮肤</span>
+              <div class="home-skin-current">
+                <span id="home-skin-name">内置皮肤</span>
+                <button
+                  id="home-skin-picker"
+                  type="button"
+                  data-import="skin"
+                  aria-haspopup="dialog"
+                >
+                  导入皮肤
+                </button>
+              </div>
             </div>
+            <footer class="home-links">
+              <nav class="site-nav" aria-label="网站资料">
+                <button
+                  type="button"
+                  data-open-doc="guide"
+                  aria-haspopup="dialog"
+                >
+                  入门指南
+                </button>
+                <button
+                  type="button"
+                  data-open-doc="changelog"
+                  aria-haspopup="dialog"
+                >
+                  更新日志
+                </button>
+                <a
+                  id="github-repository"
+                  class="site-link"
+                  href="https://github.com/Speechless-10308/mania-replay-renderer"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >GitHub
+                  <span id="github-stars" class="github-stars" hidden></span
+                ></a>
+                <a
+                  class="site-link"
+                  href="https://github.com/Speechless-10308/mania-replay-renderer/issues/new?template=feedback.yml"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >反馈问题</a
+                >
+              </nav>
+              <p class="visitor-counter" title="按计数服务去重估算">
+                <span>累计访客</span>
+                <output id="visitor-status">仅线上统计</output>
+              </p>
+            </footer>
             <details class="sample-panel" id="sample-panel" hidden>
               <summary>工作区样例</summary>
               <div id="samples" class="samples"></div>
@@ -216,18 +260,373 @@
               </div>
             </div>
           </div>
+        </section>
+
+        <div class="preview-chrome" id="preview-chrome" hidden>
+          <div class="preview-top" id="preview-top">
+            <button
+              id="close-replay"
+              class="preview-exit soft-action"
+              type="button"
+            >
+              <span aria-hidden="true">×</span> 退出回放
+            </button>
+            <button
+              id="toggle-diagnostics"
+              class="preview-diagnostics soft-action"
+              type="button"
+              aria-controls="diagnostics"
+              aria-expanded="false"
+              title="按 D 开关调试"
+              hidden
+            >
+              调试
+            </button>
+          </div>
+          <div class="preview-tools" id="preview-tools" hidden>
+            <button
+              id="toggle-files"
+              class="icon-button preview-trigger trigger-left soft-action"
+              type="button"
+              aria-label="回放与皮肤"
+              aria-controls="files-drawer"
+              aria-expanded="false"
+              title="回放与皮肤"
+            >
+              <span class="icon-folder" aria-hidden="true"></span>
+            </button>
+            <button
+              id="toggle-drawer"
+              class="icon-button preview-trigger trigger-right soft-action"
+              type="button"
+              aria-label="设置"
+              aria-controls="replay-drawer"
+              aria-expanded="false"
+              title="设置"
+            >
+              <span class="icon-settings" aria-hidden="true"></span>
+            </button>
+            <button
+              id="toggle-transport"
+              class="icon-button preview-trigger trigger-bottom soft-action"
+              type="button"
+              aria-label="播放控制"
+              aria-controls="transport"
+              aria-expanded="false"
+              title="播放控制"
+            >
+              <span class="icon-chevron" aria-hidden="true"></span>
+            </button>
+            <div
+              class="transport"
+              id="transport"
+              role="group"
+              aria-label="播放控制"
+            >
+              <input
+                id="progress"
+                type="range"
+                min="0"
+                max="1"
+                value="0"
+                step="1"
+                aria-label="回放进度"
+                disabled
+              />
+              <div class="transport-actions">
+                <button
+                  id="play"
+                  class="icon-button soft-action"
+                  type="button"
+                  aria-label="播放"
+                  title="播放"
+                  disabled
+                >
+                  <span class="icon-play" aria-hidden="true"></span>
+                </button>
+                <output id="time">0:00 / 0:00</output>
+                <button
+                  id="show-results"
+                  class="soft-action"
+                  type="button"
+                  disabled
+                >
+                  成绩
+                </button>
+                <button
+                  id="hide-controls"
+                  class="soft-action"
+                  type="button"
+                  title="按 H 恢复播放控制"
+                >
+                  净画面
+                </button>
+                <button
+                  id="fullscreen"
+                  class="icon-button soft-action"
+                  type="button"
+                  aria-label="全屏"
+                  title="全屏"
+                >
+                  <span class="icon-fullscreen" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+            <aside
+              class="sidebar sidebar-left"
+              id="files-drawer"
+              aria-labelledby="files-title"
+              hidden
+            >
+              <div class="sidebar-content">
+                <header class="settings-heading">
+                  <h2 id="files-title">回放与皮肤</h2>
+                  <button
+                    type="button"
+                    id="close-files"
+                    class="icon-button sidebar-close soft-action"
+                    aria-label="关闭回放与皮肤"
+                  >
+                    ×
+                  </button>
+                </header>
+                <div class="settings-body file-actions">
+                  <button
+                    id="open-replay"
+                    class="sidebar-action soft-action"
+                    type="button"
+                    aria-labelledby="change-replay-label"
+                    aria-describedby="track-title"
+                  >
+                    <span id="change-replay-label">更换回放</span>
+                    <span id="track-title" class="sidebar-action-detail"></span>
+                  </button>
+                  <button
+                    id="settings-skin-picker"
+                    class="sidebar-action soft-action"
+                    type="button"
+                    data-import="skin"
+                    aria-haspopup="dialog"
+                    aria-labelledby="change-skin-label"
+                    aria-describedby="skin-name"
+                  >
+                    <span id="change-skin-label">更换皮肤</span>
+                    <span id="skin-name" class="sidebar-action-detail"
+                      >内置皮肤</span
+                    >
+                  </button>
+                </div>
+              </div>
+            </aside>
+            <aside
+              class="sidebar sidebar-right"
+              id="replay-drawer"
+              aria-labelledby="settings-title"
+              hidden
+            >
+              <div class="sidebar-content">
+                <header class="settings-heading">
+                  <h2 id="settings-title">设置</h2>
+                  <button
+                    type="button"
+                    id="close-drawer"
+                    class="icon-button sidebar-close soft-action"
+                    aria-label="关闭设置"
+                  >
+                    ×
+                  </button>
+                </header>
+                <div class="settings-body">
+                  <section
+                    class="settings-group"
+                    id="session"
+                    aria-label="回放与轨道"
+                    hidden
+                  >
+                    <h3>播放</h3>
+                    <div class="setting-row">
+                      <label for="speed">播放速度</label>
+                      <input
+                        id="speed"
+                        type="range"
+                        min="0.05"
+                        max="3"
+                        step="0.05"
+                        value="1"
+                        disabled
+                      />
+                      <span class="value-field"
+                        ><input
+                          id="speed-value"
+                          type="number"
+                          min="0.05"
+                          max="3"
+                          step="0.05"
+                          value="1"
+                          inputmode="decimal"
+                          aria-label="播放速度倍数"
+                          disabled
+                        /><span aria-hidden="true">×</span></span
+                      >
+                    </div>
+                    <div class="setting-row">
+                      <label for="scroll">滚动速度</label>
+                      <input
+                        id="scroll"
+                        type="range"
+                        min="1"
+                        max="40"
+                        value="28"
+                      />
+                      <span class="value-field"
+                        ><input
+                          id="scroll-value"
+                          type="number"
+                          min="1"
+                          max="40"
+                          value="28"
+                          inputmode="numeric"
+                          aria-label="滚动速度（通配）"
+                      /></span>
+                    </div>
+                    <label class="field-row">
+                      <span>滚动方向</span>
+                      <span class="field-picker">
+                        <select id="scroll-direction" class="field-select">
+                          <option value="skin">跟随皮肤</option>
+                          <option value="down">下落式</option>
+                          <option value="up">上升式</option>
+                        </select>
+                      </span>
+                    </label>
+                    <label class="check-row" id="flashlight-option" hidden>
+                      <input id="full-flashlight-view" type="checkbox" /> FL
+                      完整视野
+                    </label>
+                    <label class="check-row" id="original-speed-option" hidden>
+                      <input id="original-speed" type="checkbox" />
+                      按谱面原速预览
+                    </label>
+                  </section>
+                  <section
+                    class="settings-group"
+                    aria-labelledby="settings-audio-title"
+                  >
+                    <h3 id="settings-audio-title">音量</h3>
+                    <div class="setting-row">
+                      <label for="music-volume">音乐</label>
+                      <input
+                        id="music-volume"
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value="100"
+                      />
+                      <span class="value-field"
+                        ><input
+                          id="music-volume-value"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          value="100"
+                          inputmode="numeric"
+                          aria-label="音乐音量百分比"
+                        /><span aria-hidden="true">%</span></span
+                      >
+                    </div>
+                    <div class="setting-row">
+                      <label for="sound-volume">音效</label>
+                      <input
+                        id="sound-volume"
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value="60"
+                      />
+                      <span class="value-field"
+                        ><input
+                          id="sound-volume-value"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          value="60"
+                          inputmode="numeric"
+                          aria-label="音效音量百分比"
+                        /><span aria-hidden="true">%</span></span
+                      >
+                    </div>
+                    <p
+                      id="preview-audio-status"
+                      class="status"
+                      role="status"
+                    ></p>
+                  </section>
+                  <details class="settings-advanced disclosure">
+                    <summary class="soft-action">更多设置</summary>
+                    <label class="field-row">
+                      <span>皮肤兼容</span>
+                      <span class="field-picker">
+                        <select id="skin-profile" class="field-select">
+                          <option value="stable">osu!stable</option>
+                          <option value="lazer">osu!lazer 数字</option>
+                        </select>
+                      </span>
+                    </label>
+                  </details>
+                </div>
+                <footer class="settings-footer">
+                  <button
+                    id="open-export"
+                    class="sidebar-action soft-action"
+                    type="button"
+                    disabled
+                  >
+                    导出视频
+                  </button>
+                </footer>
+              </div>
+            </aside>
+          </div>
           <section
             class="diagnostics"
             id="diagnostics"
-            aria-label="回放调试"
+            aria-labelledby="diagnostics-title"
             hidden
           >
             <div class="diagnostics-header">
-              <h2>回放调试</h2>
+              <div
+                class="diagnostics-drag"
+                data-diagnostics-drag
+                tabindex="0"
+                role="group"
+                aria-label="移动调试窗口，方向键调整位置"
+              >
+                <span class="diagnostics-grip" aria-hidden="true"></span>
+                <h2 id="diagnostics-title">回放调试</h2>
+              </div>
               <div>
-                <button type="button" id="diagnostics-copy">复制日志</button>
-                <button type="button" id="diagnostics-clear">清空</button>
-                <button type="button" id="diagnostics-close">关闭</button>
+                <button class="soft-action" type="button" id="diagnostics-copy">
+                  复制日志
+                </button>
+                <button
+                  class="soft-action"
+                  type="button"
+                  id="diagnostics-clear"
+                >
+                  清空
+                </button>
+                <button
+                  class="icon-button soft-action"
+                  type="button"
+                  id="diagnostics-close"
+                  aria-label="关闭调试"
+                >
+                  ×
+                </button>
               </div>
             </div>
             <output id="diagnostics-metrics"></output>
@@ -237,390 +636,302 @@
               readonly
               spellcheck="false"
             ></textarea>
-            <output id="diagnostics-feedback" role="status" hidden></output>
+            <footer class="diagnostics-footer">
+              <output id="diagnostics-feedback" role="status" hidden></output>
+              <a
+                class="soft-action"
+                href="https://github.com/Speechless-10308/mania-replay-renderer/issues/new?template=feedback.yml"
+                target="_blank"
+                rel="noopener noreferrer"
+                >反馈问题</a
+              >
+            </footer>
           </section>
-          <div class="transport" id="transport">
-            <button
-              id="play"
-              class="icon-button"
-              type="button"
-              aria-label="播放"
-              title="播放"
-              disabled
-            >
-              <span class="icon-play" aria-hidden="true"></span>
-            </button>
-            <output id="time">0:00 / 0:00</output>
-            <input
-              id="progress"
-              type="range"
-              min="0"
-              max="1"
-              value="0"
-              step="1"
-              aria-label="回放进度"
-              disabled
-            />
-            <button id="show-results" type="button" disabled>成绩</button>
-            <button
-              id="fullscreen"
-              class="icon-button"
-              type="button"
-              aria-label="全屏"
-              title="全屏"
-            >
-              <span class="icon-fullscreen" aria-hidden="true"></span>
-            </button>
-          </div>
-        </section>
-
-        <div class="settings-edge" id="settings-edge" hidden>
-          <button
-            id="toggle-drawer"
-            class="icon-button"
-            type="button"
-            aria-label="设置"
-            title="设置"
-            aria-controls="replay-drawer"
-            aria-expanded="false"
-          >
-            <span class="icon-settings" aria-hidden="true"></span>
-          </button>
         </div>
-        <aside
-          class="sidebar"
-          id="replay-drawer"
-          aria-labelledby="settings-title"
-          hidden
-        >
-          <header class="settings-heading">
-            <h2 id="settings-title">设置</h2>
-            <button
-              type="button"
-              id="close-drawer"
-              class="icon-button"
-              aria-label="关闭设置"
-            >
-              ×
-            </button>
-          </header>
-          <div class="settings-body">
-            <section
-              class="settings-group"
-              id="session"
-              aria-label="回放速度"
-              hidden
-            >
-              <div class="setting-row">
-                <label for="speed">播放速度</label>
-                <input
-                  id="speed"
-                  type="range"
-                  min="0.05"
-                  max="3"
-                  step="0.05"
-                  value="1"
-                  disabled
-                />
-                <span class="value-field"
-                  ><input
-                    id="speed-value"
-                    type="number"
-                    min="0.05"
-                    max="3"
-                    step="0.05"
-                    value="1"
-                    inputmode="decimal"
-                    aria-label="播放速度倍数"
-                    disabled
-                  /><span aria-hidden="true">×</span></span
-                >
-              </div>
-              <div class="setting-row">
-                <label for="scroll">下落速度</label>
-                <input id="scroll" type="range" min="1" max="40" value="28" />
-                <span class="value-field"
-                  ><input
-                    id="scroll-value"
-                    type="number"
-                    min="1"
-                    max="40"
-                    value="28"
-                    inputmode="numeric"
-                    aria-label="下落速度（通配）"
-                /></span>
-              </div>
-              <label class="check-row" id="flashlight-option" hidden>
-                <input id="full-flashlight-view" type="checkbox" /> FL 完整视野
-              </label>
-              <label class="check-row" id="original-speed-option" hidden>
-                <input id="original-speed" type="checkbox" /> 按谱面原速预览
-              </label>
-            </section>
-            <section class="settings-group" aria-label="音量">
-              <div class="setting-row">
-                <label for="music-volume">音乐音量</label>
-                <input
-                  id="music-volume"
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value="100"
-                />
-                <span class="value-field"
-                  ><input
-                    id="music-volume-value"
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="1"
-                    value="100"
-                    inputmode="numeric"
-                    aria-label="音乐音量百分比"
-                  /><span aria-hidden="true">%</span></span
-                >
-              </div>
-              <div class="setting-row">
-                <label for="sound-volume">音效音量</label>
-                <input
-                  id="sound-volume"
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value="60"
-                />
-                <span class="value-field"
-                  ><input
-                    id="sound-volume-value"
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="1"
-                    value="60"
-                    inputmode="numeric"
-                    aria-label="音效音量百分比"
-                  /><span aria-hidden="true">%</span></span
-                >
-              </div>
-              <p id="preview-audio-status" class="status" role="status"></p>
-            </section>
-            <section class="settings-group">
-              <h3>皮肤</h3>
-              <div class="skin-row">
-                <p id="skin-name">内置皮肤</p>
-                <button id="settings-skin-picker" type="button">更换</button>
-              </div>
-              <label class="skin-row remember-row" for="remember-skin">
-                <span>记住皮肤</span>
-                <input
-                  id="remember-skin"
-                  type="checkbox"
-                  role="switch"
-                  checked
-                />
-              </label>
-              <p id="skin-storage-status" class="status" role="status"></p>
-              <button class="text-button" id="reset-skin" type="button" hidden>
-                恢复默认皮肤
-              </button>
-            </section>
-            <details class="settings-advanced">
-              <summary>更多设置</summary>
-              <div class="skin-row">
-                <label for="skin-profile">皮肤兼容</label>
-                <select id="skin-profile">
-                  <option value="stable">osu!stable</option>
-                  <option value="lazer">osu!lazer 数字</option>
-                </select>
-              </div>
-              <div class="settings-actions">
-                <button
-                  id="toggle-diagnostics"
-                  type="button"
-                  aria-controls="diagnostics"
-                  aria-expanded="false"
-                  title="按 D 开关调试"
-                >
-                  调试
-                </button>
-                <button
-                  id="hide-controls"
-                  type="button"
-                  title="按 H 恢复播放控制"
-                >
-                  净画面
-                </button>
-              </div>
-            </details>
-          </div>
-          <footer class="settings-footer">
-            <button id="open-export" class="primary" type="button" disabled>
-              导出视频
-            </button>
-          </footer>
-        </aside>
         <p
           id="preview-notice"
           class="status preview-notice"
           role="status"
           hidden
         ></p>
-        <input
-          id="replay-file"
-          type="file"
-          accept=".osr,.osz"
-          multiple
-          hidden
-        />
+        <input id="replay-file" type="file" accept=".osr" hidden />
         <input id="map-file" type="file" accept=".osz" hidden />
+        <input id="map-folder" type="file" webkitdirectory multiple hidden />
         <input id="skin-file" type="file" accept=".osk,.zip" hidden />
+        <input id="skin-folder" type="file" webkitdirectory multiple hidden />
       </main>
       <dialog
+        id="import-dialog"
+        class="tool-dialog import-dialog"
+        aria-labelledby="import-title"
+        aria-describedby="import-hint"
+      >
+        <div class="tool-heading">
+          <h2 id="import-title" tabindex="-1" autofocus></h2>
+          <form method="dialog">
+            <button
+              class="icon-button soft-action"
+              type="submit"
+              aria-label="关闭导入选项"
+            >
+              ×
+            </button>
+          </form>
+        </div>
+        <p class="import-hint" id="import-hint"></p>
+        <div class="import-options">
+          <button
+            id="import-archive"
+            class="import-source soft-action"
+            type="button"
+          >
+            选择压缩包
+          </button>
+          <button
+            id="import-folder"
+            class="import-source soft-action"
+            type="button"
+          >
+            选择文件夹
+          </button>
+        </div>
+        <div class="skin-preferences" id="skin-preferences" hidden>
+          <div class="skin-preference">
+            <label class="remember-row" for="remember-skin">
+              <input id="remember-skin" type="checkbox" role="switch" checked />
+              <span>记住皮肤</span>
+            </label>
+            <p id="skin-storage-status" class="status" role="status"></p>
+          </div>
+          <button class="soft-action" id="reset-skin" type="button" hidden>
+            恢复默认皮肤
+          </button>
+        </div>
+      </dialog>
+      <dialog id="site-docs" class="docs-dialog" aria-labelledby="docs-title">
+        <div class="docs-heading">
+          <h2 id="docs-title"></h2>
+          <form method="dialog">
+            <button class="icon-button" aria-label="关闭" autofocus>×</button>
+          </form>
+        </div>
+        <div class="docs-body" tabindex="0">
+          <article class="markdown-body" id="doc-guide" hidden>
+            <!-- doc:guide -->
+          </article>
+          <article class="markdown-body changelog" id="doc-changelog" hidden>
+            <!-- doc:changelog -->
+          </article>
+        </div>
+      </dialog>
+      <dialog
         id="export-dialog"
-        class="export-dialog"
+        class="tool-dialog export-dialog"
         aria-labelledby="export-title"
       >
-        <div class="export-heading">
-          <h2 id="export-title">导出视频</h2>
-          <button id="close-export" type="button">关闭</button>
+        <div class="tool-heading">
+          <h2 id="export-title" tabindex="-1" autofocus>导出视频</h2>
+          <button
+            id="close-export"
+            class="icon-button soft-action"
+            type="button"
+            aria-label="关闭导出窗口"
+          >
+            ×
+          </button>
         </div>
         <form id="export-form">
-          <fieldset id="export-controls">
-            <div class="export-grid">
-              <label
-                >分辨率
-                <select name="height">
-                  <option value="480">480p</option>
-                  <option value="720">720p</option>
-                  <option value="1080" selected>1080p</option>
-                  <option value="1440">1440p</option>
-                  <option value="2160">4K · 2160p</option>
-                </select>
-              </label>
-              <label
-                >帧率
-                <select name="fps">
-                  <option>24</option>
-                  <option>30</option>
-                  <option selected>60</option>
-                  <option>90</option>
-                  <option>120</option>
-                  <option>144</option>
-                  <option>240</option>
-                </select>
-              </label>
-              <label
-                >编码预设
-                <select name="preset">
-                  <option value="balanced">均衡</option>
-                  <option value="fast">速度优先</option>
-                  <option value="compact">体积优先</option>
-                  <option value="quality">画质优先</option>
-                </select>
-              </label>
-            </div>
-            <div class="export-options">
-              <label><input name="audio" type="checkbox" checked /> 音乐</label>
-              <label
-                ><input name="sounds" type="checkbox" checked /> 音效</label
-              >
-              <label
-                ><input name="hud" type="checkbox" checked /> 游戏 HUD</label
-              >
-              <label id="export-flashlight-option" hidden>
-                <input name="fullFlashlightView" type="checkbox" /> FL 完整视野
-              </label>
-              <label id="export-original-speed-option" hidden>
-                <input name="originalSpeed" type="checkbox" /> 按谱面原速导出
-              </label>
-              <label id="export-save-option" hidden
-                ><input id="export-to-disk" type="checkbox" checked />
-                直接写入磁盘</label
-              >
-            </div>
-            <details>
-              <summary>高级参数</summary>
-              <div class="export-grid">
-                <label
-                  >视频编码
-                  <select name="codec">
-                    <option value="auto">按预设自动选择</option>
-                    <option value="avc">H.264 · MP4</option>
-                    <option value="hevc">H.265 · MP4</option>
-                    <option value="av1">AV1 · WebM</option>
-                    <option value="vp9">VP9 · WebM</option>
-                  </select>
+          <div class="export-fields">
+            <fieldset id="export-controls">
+              <div class="export-specs" role="group" aria-label="视频规格">
+                <label class="field-row">
+                  <span>分辨率</span>
+                  <span class="field-picker">
+                    <select class="field-select" name="height">
+                      <option value="480">480p</option>
+                      <option value="720">720p</option>
+                      <option value="1080" selected>1080p</option>
+                      <option value="1440">1440p</option>
+                      <option value="2160">4K</option>
+                    </select>
+                  </span>
                 </label>
-                <label
-                  >码率控制
-                  <select name="bitrateMode">
-                    <option value="variable">可变码率</option>
-                    <option value="constant">恒定码率</option>
-                  </select>
+                <label class="field-row">
+                  <span>帧率</span>
+                  <span class="field-picker">
+                    <select class="field-select" name="fps">
+                      <option value="24">24 FPS</option>
+                      <option value="30">30 FPS</option>
+                      <option value="60" selected>60 FPS</option>
+                      <option value="90">90 FPS</option>
+                      <option value="120">120 FPS</option>
+                      <option value="144">144 FPS</option>
+                      <option value="240">240 FPS</option>
+                    </select>
+                  </span>
                 </label>
-                <label
-                  >视频码率（Mbps）
-                  <input
-                    name="bitrate"
-                    type="number"
-                    min="0.3"
-                    max="180"
-                    step="0.1"
-                    placeholder="自动"
-                  />
-                </label>
-                <label
-                  >关键帧间隔（秒）
-                  <input
-                    name="keyframe"
-                    type="number"
-                    min="0.5"
-                    max="10"
-                    step="0.1"
-                    value="2"
-                    required
-                  />
-                </label>
-                <label
-                  >起点（谱面秒数）
-                  <input name="start" type="number" step="0.001" />
-                </label>
-                <label
-                  >终点（谱面秒数）
-                  <input name="end" type="number" step="0.001" />
-                </label>
-                <label
-                  >片尾结算（秒）
-                  <input
-                    name="results"
-                    type="number"
-                    min="0"
-                    max="20"
-                    step="0.1"
-                    value="4"
-                    required
-                  />
+                <label class="field-row">
+                  <span>编码预设</span>
+                  <span class="field-picker">
+                    <select class="field-select" name="preset">
+                      <option value="balanced">均衡</option>
+                      <option value="fast">速度优先</option>
+                      <option value="compact">体积优先</option>
+                      <option value="quality">画质优先</option>
+                    </select>
+                  </span>
                 </label>
               </div>
-            </details>
-          </fieldset>
-          <p id="export-status" role="status"></p>
-          <progress
-            id="export-progress"
-            max="1"
-            value="0"
-            aria-label="视频导出进度"
-            hidden
-          ></progress>
-          <div class="export-actions">
-            <button id="cancel-export" type="button" hidden>取消导出</button>
-            <button id="start-export" class="primary" type="submit" disabled>
-              开始导出
-            </button>
-            <a id="download-export" hidden>下载视频</a>
+              <section
+                class="export-inclusions"
+                aria-labelledby="export-content-title"
+              >
+                <h3 id="export-content-title">包含内容</h3>
+                <div class="export-options">
+                  <label
+                    ><input name="audio" type="checkbox" checked /> 音乐</label
+                  >
+                  <label
+                    ><input name="sounds" type="checkbox" checked /> 音效</label
+                  >
+                  <label
+                    ><input name="hud" type="checkbox" checked /> 游戏
+                    HUD</label
+                  >
+                  <label id="export-flashlight-option" hidden>
+                    <input name="fullFlashlightView" type="checkbox" /> FL
+                    完整视野
+                  </label>
+                  <label id="export-original-speed-option" hidden>
+                    <input name="originalSpeed" type="checkbox" />
+                    按谱面原速导出
+                  </label>
+                </div>
+              </section>
+              <details id="export-advanced" class="disclosure">
+                <summary class="soft-action">高级参数</summary>
+                <section
+                  class="export-trim"
+                  aria-labelledby="export-trim-title"
+                >
+                  <h3 id="export-trim-title">时间范围</h3>
+                  <div class="export-specs">
+                    <label class="field-row">
+                      <span>起点（谱面秒）</span>
+                      <input name="start" type="number" step="0.001" />
+                    </label>
+                    <label class="field-row">
+                      <span>终点（谱面秒）</span>
+                      <input name="end" type="number" step="0.001" />
+                    </label>
+                    <label class="field-row">
+                      <span>片尾结算（秒）</span>
+                      <input
+                        name="results"
+                        type="number"
+                        min="0"
+                        max="20"
+                        step="0.1"
+                        value="4"
+                        required
+                      />
+                    </label>
+                  </div>
+                </section>
+                <section
+                  class="export-encoding"
+                  aria-labelledby="export-encoding-title"
+                >
+                  <h3 id="export-encoding-title">编码</h3>
+                  <div class="export-encoding-fields">
+                    <label class="field-row">
+                      <span>视频编码</span>
+                      <span class="field-picker">
+                        <select class="field-select" name="codec">
+                          <option value="auto">按预设选择</option>
+                          <option value="avc">H.264 · MP4</option>
+                          <option value="hevc">H.265 · MP4</option>
+                          <option value="av1">AV1 · WebM</option>
+                          <option value="vp9">VP9 · WebM</option>
+                        </select>
+                      </span>
+                    </label>
+                    <label class="field-row">
+                      <span>码率控制</span>
+                      <span class="field-picker">
+                        <select class="field-select" name="bitrateMode">
+                          <option value="variable">可变码率</option>
+                          <option value="constant">恒定码率</option>
+                        </select>
+                      </span>
+                    </label>
+                    <label class="field-row">
+                      <span>码率（Mbps）</span>
+                      <input
+                        name="bitrate"
+                        type="number"
+                        min="0.3"
+                        max="180"
+                        step="0.1"
+                        placeholder="自动"
+                      />
+                    </label>
+                    <label class="field-row">
+                      <span>关键帧间隔（秒）</span>
+                      <input
+                        name="keyframe"
+                        type="number"
+                        min="0.5"
+                        max="10"
+                        step="0.1"
+                        value="2"
+                        required
+                      />
+                    </label>
+                  </div>
+                </section>
+              </details>
+              <label
+                class="export-save check-row"
+                id="export-save-option"
+                hidden
+              >
+                <input id="export-to-disk" type="checkbox" checked />
+                <span>直接写入磁盘</span>
+              </label>
+            </fieldset>
           </div>
+          <footer class="export-footer">
+            <p id="export-status" role="status"></p>
+            <progress
+              id="export-progress"
+              max="1"
+              value="0"
+              aria-label="视频导出进度"
+              hidden
+            ></progress>
+            <div class="export-actions">
+              <button
+                id="cancel-export"
+                class="soft-action"
+                type="button"
+                hidden
+              >
+                取消导出
+              </button>
+              <button
+                id="start-export"
+                class="soft-action export-primary"
+                type="submit"
+                disabled
+              >
+                开始导出
+              </button>
+              <a id="download-export" class="soft-action export-primary" hidden
+                >下载视频</a
+              >
+            </div>
+          </footer>
         </form>
       </dialog>
     </div>

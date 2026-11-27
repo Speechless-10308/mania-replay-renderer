@@ -10,10 +10,15 @@ import {
 } from "./results-transition.js";
 import { createDiagnostics } from "./diagnostics.js";
 import { setupVideoExport } from "./export-dialog.js";
+import { setupPreviewControls } from "./preview-controls.js";
 import { ReplayRenderer, HIT_COLOR, HIT_LABEL, WIDTH } from "./renderer.js";
 import { accuracy, FLASHLIGHT, grade, NIGHTCORE, SCORE_V2 } from "./format.js";
 import { acquireBeatmap, loadReplay } from "./load.js";
-import { readBeatmapArchive } from "./beatmap.js";
+import {
+  MAX_BEATMAP_PACKAGE,
+  readBeatmapArchive,
+  readBeatmapFolder,
+} from "./beatmap.js";
 import { prepareBeatmapAudio } from "./audio.js";
 import { simulate, trackRate } from "./judgement.js";
 import { stableHitWindows } from "./stable-judgement.js";
@@ -29,9 +34,14 @@ import {
   rankingHitPosition,
   rankingScore,
 } from "./ranking-layout.js";
-import { Skin } from "./skin.js";
+import { MAX_SKIN_PACKAGE, Skin, skinFolderAssets } from "./skin.js";
 import { SkinAnimation } from "./skin-animation.js";
 import { readSkinPreference, writeSkinPreference } from "./skin-storage.js";
+import {
+  loadRepositoryStars,
+  loadVisitorCount,
+  setupSiteDocs,
+} from "./site-content.js";
 import {
   loadSkinDisplay,
   rankBadge,
@@ -42,12 +52,14 @@ import {
 
 const byId = (key) => document.getElementById(key);
 const app = byId("app");
-const transport = byId("transport");
-const drawer = byId("replay-drawer");
-const drawerToggle = byId("toggle-drawer");
-const drawerClose = byId("close-drawer");
+const siteDocs = byId("site-docs");
+const importDialog = byId("import-dialog");
+const exportDialog = byId("export-dialog");
+const mapRecovery = byId("map-recovery");
+const preview = setupPreviewControls(app);
 const rememberSkin = byId("remember-skin");
 const skinProfile = byId("skin-profile");
+const scrollDirection = byId("scroll-direction");
 const exportButton = byId("open-export");
 const controls = {
   play: byId("play"),
@@ -77,6 +89,15 @@ const rankingCursorMiddle = byId("ranking-cursor-middle");
 const rankingBack = byId("back-to-stage");
 const rankingBackArt = byId("ranking-back-art");
 let renderer = new ReplayRenderer(stage);
+const scrollDirectionKey = "mania-replay-scroll-direction";
+try {
+  const savedDirection = localStorage.getItem(scrollDirectionKey);
+  if (["up", "down"].includes(savedDirection))
+    scrollDirection.value = savedDirection;
+} catch {
+  // The controls still work if the browser blocks local storage.
+}
+renderer.setScrollDirection(scrollDirection.value);
 const clock = new ReplayClock(audio, () =>
   setStatus("浏览器无法播放这份音频，画面会继续。", true),
 );
@@ -87,14 +108,13 @@ let skin = defaultSkin;
 let selectedCustomSkin = false;
 let skinRevision = 0;
 let skinSelection = 0;
-let skinArchive = null;
+let skinSource = null;
 let skinSaved = false;
 let skinSaveFailed = false;
 let pendingSkinWrite = Promise.resolve();
 let local = false;
 let model = null;
 let current = null;
-let uploaded = null;
 let assetUrls = [];
 let showingResults = false;
 const transitionLayer = byId("results-transition");
@@ -109,10 +129,7 @@ let backSprite;
 let healthSprite = null;
 let resultDetails = null;
 let computedResults = false;
-let hideTimer;
 let previewNoticeTimer;
-let drawerPinned = false;
-let drawerSuppressed = false;
 let nextControlsPaint = 0;
 let nextOffsetPaint = 0;
 let previousHealth;
@@ -157,6 +174,7 @@ function bindNumberPair(slider, field, apply) {
       : slider.valueAsNumber;
     const rounded = Number((Math.round(bounded / step) * step).toFixed(2));
     slider.value = String(rounded);
+    updateSliderFill(slider);
     if (commit) field.value = slider.value;
     apply(rounded);
   };
@@ -170,35 +188,15 @@ function bindNumberPair(slider, field, apply) {
   return set;
 }
 
-function setDrawer(open) {
-  const visible =
-    open &&
-    Boolean(model) &&
-    !showingResults &&
-    !app.classList.contains("clean-frame");
-  if (!visible) drawerPinned = false;
-  if (drawer.hidden === !visible) return;
-  app.classList.toggle("drawer-open", visible);
-  drawer.hidden = !visible;
-  drawerToggle.setAttribute("aria-expanded", String(visible));
-  revealControls();
-}
-
-function revealControls() {
-  clearTimeout(hideTimer);
-  app.classList.remove("controls-idle");
-  if (!clock.playing || app.classList.contains("drawer-open")) return;
-  hideTimer = setTimeout(() => app.classList.add("controls-idle"), 1900);
+function updateSliderFill(slider) {
+  const min = Number(slider.min);
+  const fraction = (slider.valueAsNumber - min) / (Number(slider.max) - min);
+  slider.style.setProperty("--setting-fill", `${(fraction * 100).toFixed(2)}%`);
 }
 
 function toggleClean() {
-  const clean = app.classList.toggle("clean-frame");
-  if (clean) {
-    setDrawer(false);
-    if (transport.contains(document.activeElement))
-      document.activeElement.blur();
-  }
-  revealControls();
+  app.classList.toggle("clean-frame");
+  preview.reset();
 }
 
 function setStatus(message, error = false) {
@@ -257,18 +255,18 @@ function showResults(show, duringTransition = false) {
   app.classList.toggle("showing-results", show);
   if (changed) {
     app.classList.remove("clean-frame");
-    setDrawer(false);
   }
+  preview.setState(
+    theatre,
+    Boolean(model) && !show && transitionStart === null,
+  );
   controls.welcome.hidden = theatre;
-  byId("preview-heading").hidden = !model;
-  byId("settings-edge").hidden = !model || show;
   controls.results.hidden = !show;
   if (!show) hideRankingCursor();
   controls.hud.hidden = show || !model;
   byId("stable-social").hidden = !show;
   controls.resultsButton.textContent = show ? "返回画面" : "成绩";
   updatePlayButton();
-  revealControls();
 }
 
 function drawHealthGraph(life) {
@@ -470,6 +468,11 @@ function paint(
     const label = `${timeLabel(time)} / ${timeLabel(clock.end)}`;
     if (controls.time.value !== label) controls.time.value = label;
     controls.progress.value = String(Math.round(time));
+    const played = Math.max(
+      0,
+      Math.min(1, (time - clock.begin) / Math.max(1, clock.end - clock.begin)),
+    );
+    controls.progress.style.setProperty("--played", `${played * 100}%`);
     if (frameTime !== undefined) nextControlsPaint = frameTime + 1000 / 30;
   }
   if (frameTime === undefined || frameTime >= nextOffsetPaint) {
@@ -544,7 +547,7 @@ function animationLoop(now) {
         soundPlayer.stop();
       }
       paint();
-      setDrawer(false);
+      preview.setState(true, false);
       transitionStart = now;
       transitionLayer.style.opacity = 0;
       transitionLayer.hidden = false;
@@ -566,6 +569,7 @@ function animationLoop(now) {
 }
 
 function resetPlayer() {
+  videoExport.reset();
   soundPlayer.set(null);
   model = null;
   skinDisplay = null;
@@ -577,10 +581,12 @@ function resetPlayer() {
   controls.welcome.hidden = false;
   controls.time.value = "0:00 / 0:00";
   controls.progress.value = "0";
+  controls.progress.style.removeProperty("--played");
   showResults(false);
+  backAnimation?.dispose();
   backAnimation = null;
   byId("session").hidden = true;
-  byId("map-recovery").hidden = true;
+  mapRecovery.hidden = true;
   byId("preview-audio-status").textContent = "";
   [
     controls.play,
@@ -604,7 +610,7 @@ function applySkin(assets, overlay, sounds) {
     "--stage-end",
     `${(assets.stage.end / WIDTH) * 1920 + 2}px`,
   );
-  controls.hud.dataset.upsideDown = String(assets.stage.upsideDown);
+  controls.hud.dataset.upsideDown = String(renderer.stage.upsideDown);
   for (const [id, file, label] of [
     ["ranking-title", "ranking-title", "Ranking"],
     ["ranking-panel", "ranking-panel", ""],
@@ -797,7 +803,7 @@ async function installModel(task, archive, source) {
     control.disabled = false;
   });
   byId("session").hidden = false;
-  byId("map-recovery").hidden = true;
+  mapRecovery.hidden = true;
   byId("track-title").textContent = titleFor(map);
   byId("track-title").title = byId("track-title").textContent;
   populateResults(replay, map, background);
@@ -815,19 +821,6 @@ function nextTask(replay) {
 
 async function findMap(task, setId) {
   try {
-    if (uploaded) {
-      try {
-        const archive = readBeatmapArchive(
-          new Uint8Array(await uploaded.arrayBuffer()),
-          task.replay.hash,
-        );
-        await installModel(task, archive, "导入的谱面");
-        return;
-      } catch (error) {
-        if (task.signal.aborted) return;
-        if (!setId) setStatus(`${error.message} 正在尝试在线获取。`);
-      }
-    }
     const archive = await acquireBeatmap(
       task.replay.hash,
       task.signal,
@@ -836,20 +829,25 @@ async function findMap(task, setId) {
     );
     await installModel(task, archive, "谱面已载入");
   } catch (error) {
-    if (current !== task) return;
-    setStatus(`${error.message} 可拖入对应的 .osz 谱面包。`, true);
-    byId("map-recovery").hidden = false;
-    populateResults(
-      task.replay,
-      {
-        metadata: { Title: task.label || "谱面待导入" },
-        first: 0,
-        last: task.replay.endTime,
-      },
-      "",
-    );
-    controls.resultsButton.disabled = false;
+    showMapError(task, error);
   }
+}
+
+function showMapError(task, error) {
+  if (current !== task) return;
+  setStatus(error.message, true);
+  if (model) return;
+  mapRecovery.hidden = false;
+  populateResults(
+    task.replay,
+    {
+      metadata: { Title: task.label || "谱面待导入" },
+      first: 0,
+      last: task.replay.endTime,
+    },
+    "",
+  );
+  controls.resultsButton.disabled = false;
 }
 
 async function selectReplay(read, label) {
@@ -867,24 +865,31 @@ async function selectReplay(read, label) {
   }
 }
 
-async function importMap(file) {
-  if (file.size > 256 * 1024 * 1024) throw new Error("谱面包超过 256 MiB。");
-  uploaded = file;
-  if (!current || !current.replay) {
-    setStatus(`已选取 ${file.name}。请导入对应回放。`);
-    return;
-  }
+function mapArchive(file) {
+  if (file.size > MAX_BEATMAP_PACKAGE) throw new Error("谱面包超过 256 MiB。");
+  return {
+    name: file.name,
+    async read(hash) {
+      return readBeatmapArchive(new Uint8Array(await file.arrayBuffer()), hash);
+    },
+  };
+}
+
+function folderName(files) {
+  return files[0].webkitRelativePath?.split("/")[0] || "本地文件夹";
+}
+
+async function importMap(source) {
+  if (mapRecovery.hidden || !current?.replay) return;
   const { replay, label } = current;
   const task = nextTask(replay);
   task.label = label;
+  setStatus(`正在匹配「${source.name}」中的谱面…`);
   try {
-    const archive = readBeatmapArchive(
-      new Uint8Array(await file.arrayBuffer()),
-      replay.hash,
-    );
+    const archive = await source.read(replay.hash);
     await installModel(task, archive, "导入的谱面");
   } catch (error) {
-    if (current === task) setStatus(error.message, true);
+    showMapError(task, error);
   }
 }
 
@@ -911,25 +916,24 @@ async function setSkin(next, custom) {
 
 function updateSkinControls() {
   const name = selectedCustomSkin ? skin.name : "内置皮肤";
-  const status = skinSaved
-    ? "已保存在此浏览器"
-    : skinSaveFailed
-      ? "浏览器无法保存皮肤"
-      : "";
+  const saveError = skinSaveFailed ? "浏览器无法保存皮肤" : "";
+  const status = skinSaved ? "已保存在此浏览器" : saveError;
   byId("skin-name").textContent = name;
-  byId("home-skin-name").textContent =
+  const homeSkinName = byId("home-skin-name");
+  homeSkinName.textContent =
     selectedCustomSkin && status ? `${name} · ${status}` : name;
-  byId("skin-storage-status").textContent = status;
+  homeSkinName.title = homeSkinName.textContent;
   byId("home-skin-picker").textContent = selectedCustomSkin
     ? "更换皮肤"
-    : "上传皮肤";
+    : "导入皮肤";
+  byId("skin-storage-status").textContent = saveError;
   byId("reset-skin").hidden = !selectedCustomSkin;
 }
 
 function saveSkinPreference() {
   const remember = rememberSkin.checked;
-  const archive = remember ? skinArchive : null;
-  const preference = { remember, archive, name: archive ? skin.name : "" };
+  const source = remember ? skinSource : null;
+  const preference = { remember, ...source, name: source ? skin.name : "" };
   const write = pendingSkinWrite
     .catch(() => {})
     .then(() => writeSkinPreference(preference));
@@ -937,7 +941,7 @@ function saveSkinPreference() {
   void write.then(
     () => {
       if (write !== pendingSkinWrite) return;
-      skinSaved = Boolean(archive) && skinArchive === archive;
+      skinSaved = Boolean(source) && skinSource === source;
       skinSaveFailed = false;
       updateSkinControls();
     },
@@ -950,19 +954,41 @@ function saveSkinPreference() {
   );
 }
 
+function readSkin(source, label) {
+  return source.archive
+    ? source.archive.arrayBuffer().then((data) => Skin.fromArchive(data, label))
+    : Skin.fromFolder(source.folder, label);
+}
+
+async function importSkin(source, label) {
+  const selection = ++skinSelection;
+  try {
+    const next = await readSkin(source, label);
+    if (selection !== skinSelection) return;
+    skinSource = source;
+    skinSaved = false;
+    skinSaveFailed = false;
+    const applied = setSkin(next, true);
+    saveSkinPreference();
+    await applied;
+  } catch (error) {
+    if (selection === skinSelection) setStatus(error.message, true);
+  }
+}
+
 async function restoreSkin() {
   const selection = skinSelection;
   try {
     const saved = await readSkinPreference();
     if (!saved || selection !== skinSelection) return;
     rememberSkin.checked = saved.remember;
-    if (!saved.remember || !saved.archive) return;
-    const next = await Skin.fromArchive(
-      await saved.archive.arrayBuffer(),
-      saved.name,
-    );
+    if (!saved.remember || !(saved.archive || saved.folder)) return;
+    const source = saved.archive
+      ? { archive: saved.archive }
+      : { folder: saved.folder };
+    const next = await readSkin(source, saved.name);
     if (selection !== skinSelection) return;
-    skinArchive = saved.archive;
+    skinSource = source;
     skinSaved = true;
     await setSkin(next, true);
   } catch (error) {
@@ -974,36 +1000,24 @@ async function routeFiles(files) {
   const byExtension = (extensions) =>
     [...files].find((file) => extensions.test(file.name));
   const replay = byExtension(/\.osr$/i);
+  if (replay) return selectReplay(() => replay.arrayBuffer(), replay.name);
   const archive = byExtension(/\.osz$/i);
   const customSkin = byExtension(/\.(osk|zip)$/i);
-  if (!replay && !archive && !customSkin)
-    return setStatus("请选择 .osr、.osz 或皮肤压缩包。", true);
-  if (customSkin) {
-    const selection = ++skinSelection;
-    try {
-      if (customSkin.size > 128 * 1024 * 1024)
-        throw new Error("皮肤压缩包超过 128 MiB。");
-      const next = await Skin.fromArchive(
-        await customSkin.arrayBuffer(),
-        customSkin.name,
-      );
-      if (selection === skinSelection) {
-        skinArchive = customSkin;
-        skinSaved = false;
-        skinSaveFailed = false;
-        const applied = setSkin(next, true);
-        saveSkinPreference();
-        await applied;
-      }
-    } catch (error) {
-      setStatus(error.message, true);
-    }
-  }
   if (archive) {
-    if (replay && archive.size <= 256 * 1024 * 1024) uploaded = archive;
-    else await importMap(archive);
+    if (mapRecovery.hidden)
+      return setStatus(
+        "请先导入 .osr 回放。找不到匹配谱面时可补充谱面包。",
+        true,
+      );
+    return importMap(mapArchive(archive));
   }
-  if (replay) await selectReplay(() => replay.arrayBuffer(), replay.name);
+  if (customSkin) {
+    if (customSkin.size > MAX_SKIN_PACKAGE)
+      setStatus("皮肤压缩包超过 128 MiB。", true);
+    else await importSkin({ archive: customSkin }, customSkin.name);
+    return;
+  }
+  setStatus("请拖入 .osr 回放。", true);
 }
 
 function togglePlay() {
@@ -1016,7 +1030,6 @@ function togglePlay() {
   }
   updatePlayButton();
   diagnostics.log("info", clock.playing ? "播放回放" : "暂停回放");
-  revealControls();
   paint();
 }
 
@@ -1028,19 +1041,60 @@ for (const input of ["replay-file", "map-file", "skin-file"]) {
       void routeFiles(files).catch((error) => setStatus(error.message, true));
   });
 }
-for (const [button, input] of [
-  ["choose-replay", "replay-file"],
-  ["open-replay", "replay-file"],
-  ["choose-map", "map-file"],
-  ["home-skin-picker", "skin-file"],
-  ["settings-skin-picker", "skin-file"],
+for (const [input, open] of [
+  [
+    "map-folder",
+    (files) =>
+      importMap({
+        name: folderName(files),
+        read: (hash) => readBeatmapFolder(files, hash),
+      }),
+  ],
+  [
+    "skin-folder",
+    async (files) =>
+      importSkin({ folder: skinFolderAssets(files) }, folderName(files)),
+  ],
 ]) {
-  byId(button).addEventListener("click", () => byId(input).click());
+  byId(input).addEventListener("change", (event) => {
+    const files = [...event.target.files];
+    event.target.value = "";
+    if (files.length)
+      void open(files).catch((error) => setStatus(error.message, true));
+  });
+}
+for (const id of ["choose-replay", "open-replay"]) {
+  byId(id).addEventListener("click", () => byId("replay-file").click());
+}
+let importKind;
+for (const button of app.querySelectorAll("[data-import]")) {
+  button.addEventListener("click", () => {
+    importKind = button.dataset.import;
+    const importingMap = importKind === "map";
+    if (importingMap && mapRecovery.hidden) return;
+    byId("import-title").textContent = importingMap
+      ? "导入本地谱面"
+      : "导入皮肤";
+    byId("import-hint").textContent = importingMap
+      ? "支持 .osz 或原始谱面文件夹"
+      : "压缩包支持 .osk 和 .zip";
+    byId("skin-preferences").hidden = importingMap;
+    importDialog.showModal();
+  });
+}
+for (const [button, suffix] of [
+  ["import-archive", "file"],
+  ["import-folder", "folder"],
+]) {
+  byId(button).addEventListener("click", () => {
+    importDialog.close();
+    byId(`${importKind}-${suffix}`).click();
+  });
 }
 byId("show-recorded").addEventListener("click", () => {
   if (resultDetails) showResults(true);
 });
-const drop = byId("drop");
+const drop = byId("choose-replay");
 app.addEventListener("dragover", (event) => {
   if (!event.dataTransfer.types.includes("Files")) return;
   event.preventDefault();
@@ -1052,6 +1106,7 @@ app.addEventListener("dragleave", (event) => {
 app.addEventListener("drop", (event) => {
   event.preventDefault();
   drop.classList.remove("active");
+  if (importDialog.open || exportDialog.open || siteDocs.open) return;
   void routeFiles(event.dataTransfer.files).catch((error) =>
     setStatus(error.message, true),
   );
@@ -1063,7 +1118,6 @@ exportButton.addEventListener("click", () => {
   clock.pause();
   soundPlayer.stop();
   updatePlayButton();
-  revealControls();
   paint();
   videoExport.open({
     model,
@@ -1072,6 +1126,7 @@ exportButton.addEventListener("click", () => {
     skin: skinDisplay,
     profile: skinProfile.value,
     scrollSpeed: renderer.scrollSpeed,
+    scrollDirection: renderer.scrollDirection,
     fullFlashlightView: renderer.fullFlashlightView,
     originalSpeed: controls.originalSpeed.checked,
     range: {
@@ -1151,59 +1206,22 @@ byId("result-recomputed").addEventListener("click", () => {
   computedResults = true;
   updateResultNumbers();
 });
-function closeDrawer() {
-  drawerSuppressed = true;
-  setDrawer(false);
-  drawerToggle.focus();
-}
-
-drawerToggle.addEventListener("click", () => {
-  if (!drawer.hidden) {
-    closeDrawer();
-    return;
-  }
-  drawerPinned = true;
-  setDrawer(true);
-  drawerClose.focus();
-});
-drawerClose.addEventListener("click", closeDrawer);
-app.addEventListener("pointermove", (event) => {
-  if (
-    !model ||
-    showingResults ||
-    transitionStart !== null ||
-    app.classList.contains("clean-frame") ||
-    event.pointerType !== "mouse"
-  )
-    return;
-  const edge = byId("settings-edge").getBoundingClientRect();
-  const atEdge =
-    event.clientX >= edge.left &&
-    event.clientY >= edge.top &&
-    event.clientY < edge.bottom;
-  if (!atEdge) drawerSuppressed = false;
-  if (drawerPinned) return;
-  if (atEdge && !drawerSuppressed) setDrawer(true);
-  else if (
-    !drawer.contains(event.target) &&
-    !drawer.contains(document.activeElement)
-  )
-    setDrawer(false);
-});
-app.addEventListener("pointerleave", (event) => {
-  if (event.pointerType !== "mouse") return;
-  drawerSuppressed = false;
-  if (!drawerPinned && !drawer.contains(document.activeElement))
-    setDrawer(false);
+byId("close-replay").addEventListener("click", () => {
+  current?.controller.abort();
+  current = null;
+  resetPlayer();
+  if (diagnostics.enabled) diagnostics.setEnabled(false);
+  setStatus("");
+  if (document.fullscreenElement === app)
+    void document.exitFullscreen().catch(() => {});
+  byId("choose-replay").focus();
 });
 byId("hide-controls").addEventListener("click", toggleClean);
-document
-  .querySelector(".player")
-  .addEventListener("pointermove", revealControls);
-document.querySelector(".player").addEventListener("focusin", revealControls);
-stage.addEventListener("click", () => {
+const viewport = document.querySelector(".viewport");
+viewport.addEventListener("click", (event) => {
+  if (event.target !== stage && event.target !== viewport) return;
   if (app.classList.contains("clean-frame")) toggleClean();
-  else togglePlay();
+  else if (!preview.closePanel()) togglePlay();
 });
 byId("watch-again").addEventListener("click", () => {
   if (!model) {
@@ -1215,6 +1233,7 @@ byId("watch-again").addEventListener("click", () => {
 });
 function syncScrollControls(value) {
   controls.scroll.value = String(value);
+  updateSliderFill(controls.scroll);
   controls.scrollValue.value = String(value);
 }
 
@@ -1241,6 +1260,19 @@ controls.scrollValue.addEventListener("change", () => {
   else
     syncScrollControls(renderer.scrollSpeed ?? renderer.scrollSettings.value);
 });
+scrollDirection.addEventListener("change", () => {
+  const direction = scrollDirection.value;
+  renderer.setScrollDirection(direction);
+  try {
+    localStorage.setItem(scrollDirectionKey, direction);
+  } catch {
+    // Keep the current session's selection if saving fails.
+  }
+  if (model) {
+    controls.hud.dataset.upsideDown = String(renderer.stage.upsideDown);
+    paint();
+  }
+});
 byId("fullscreen").addEventListener("click", async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
@@ -1255,8 +1287,9 @@ document.addEventListener("fullscreenchange", () => {
   byId("fullscreen").title = label;
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !drawer.hidden && !byId("export-dialog").open) {
-    closeDrawer();
+  if (siteDocs.open || importDialog.open || exportDialog.open) return;
+  if (event.key === "Escape") {
+    if (!preview.isSelecting()) preview.closePanel(true);
     return;
   }
   if (
@@ -1316,7 +1349,7 @@ byId("set-form").addEventListener("submit", (event) => {
 });
 byId("reset-skin").addEventListener("click", () => {
   skinSelection++;
-  skinArchive = null;
+  skinSource = null;
   skinSaved = false;
   skinSaveFailed = false;
   void setSkin(defaultSkin, false);
@@ -1407,6 +1440,9 @@ if (typeof ResizeObserver === "function") {
   observer.observe(display);
 }
 void loadDefaultAssets();
+setupSiteDocs(siteDocs);
+void loadRepositoryStars(byId("github-repository"), byId("github-stars"));
+void loadVisitorCount(byId("visitor-status"));
 const rememberedSkin = restoreSkin();
 void localExamples();
 requestAnimationFrame(animationLoop);

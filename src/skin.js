@@ -53,17 +53,30 @@ export function parseSkin(text) {
   };
 }
 
+const MAX_SKIN_FILE = 16 * 1024 * 1024;
+export const MAX_SKIN_PACKAGE = 128 * 1024 * 1024;
+const isSkinAsset = (name) =>
+  /(?:\.png|(?:^|[/\\])skin\.ini)$/i.test(name) || soundFile.test(name);
+
+export function skinFolderAssets(files) {
+  const entries = files
+    .map((data) => ({ path: data.webkitRelativePath || data.name, data }))
+    .filter(({ path, data }) => isSkinAsset(path) && data.size < MAX_SKIN_FILE);
+  if (entries.reduce((sum, { data }) => sum + data.size, 0) > MAX_SKIN_PACKAGE)
+    throw new Error("皮肤文件超过 128 MiB。请选择单个皮肤的文件夹。");
+  return entries;
+}
+
 function relativeAssets(files) {
-  const entries = Object.entries(files).map(([path, bytes]) => [
-    path.replace(/\\/g, "/"),
-    bytes,
-  ]);
+  const entries = files.map(([path, data]) => [path.replace(/\\/g, "/"), data]);
   const ini = entries
     .filter(([path]) => /(?:^|\/)skin\.ini$/i.test(path))
     .sort(([a], [b]) => a.split("/").length - b.split("/").length)[0];
-  if (!ini) throw new Error("皮肤压缩包缺少 skin.ini。");
+  if (!ini) throw new Error("所选皮肤缺少 skin.ini。");
   const [iniPath, config] = ini;
   const base = iniPath.slice(0, -"skin.ini".length);
+  const blob = (data, type) =>
+    data instanceof Blob ? data : new Blob([data], { type });
   const images = new Map(
     entries
       .filter(
@@ -71,9 +84,9 @@ function relativeAssets(files) {
           path.toLowerCase().startsWith(base.toLowerCase()) &&
           /\.png$/i.test(path),
       )
-      .map(([path, bytes]) => [
+      .map(([path, data]) => [
         skinPath(path.slice(base.length)),
-        () => new Blob([bytes], { type: "image/png" }),
+        () => blob(data, "image/png"),
       ]),
   );
   const sounds = new Map(
@@ -83,9 +96,9 @@ function relativeAssets(files) {
           path.toLowerCase().startsWith(base.toLowerCase()) &&
           soundFile.test(path),
       )
-      .map(([path, bytes]) => [
+      .map(([path, data]) => [
         soundPath(path.slice(base.length)),
-        () => new Blob([bytes]),
+        () => blob(data),
       ]),
   );
   return { config, images, sounds };
@@ -127,12 +140,17 @@ export class Skin {
   static async fromArchive(buffer, label) {
     const files = unzipSync(new Uint8Array(buffer), {
       filter: ({ name, originalSize }) =>
-        (/(?:\.png|(?:^|[/\\])skin\.ini)$/i.test(name) ||
-          soundFile.test(name)) &&
-        originalSize < 16 * 1024 * 1024,
+        isSkinAsset(name) && originalSize < MAX_SKIN_FILE,
     });
-    const { config, images, sounds } = relativeAssets(files);
+    const { config, images, sounds } = relativeAssets(Object.entries(files));
     return new Skin(new TextDecoder().decode(config), images, label, sounds);
+  }
+
+  static async fromFolder(entries, label) {
+    const { config, images, sounds } = relativeAssets(
+      entries.map(({ path, data }) => [path, data]),
+    );
+    return new Skin(await config.text(), images, label, sounds);
   }
 
   static async fromLocal(files, base = "./__local/skin/") {

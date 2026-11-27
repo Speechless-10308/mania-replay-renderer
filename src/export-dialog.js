@@ -1,6 +1,8 @@
 import { checkEncodingSupport, readVideoSettings } from "./export-settings.js";
 import { FLASHLIGHT, NIGHTCORE } from "./format.js";
 
+const pickerQuickAbort = 400;
+
 function durationLabel(seconds) {
   const rounded = Math.round(seconds);
   return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, "0")}`;
@@ -11,6 +13,7 @@ export function setupVideoExport(log) {
   const dialog = byId("export-dialog");
   const form = byId("export-form");
   const fields = byId("export-controls");
+  const advanced = byId("export-advanced");
   const startButton = byId("start-export");
   const cancelButton = byId("cancel-export");
   const closeButton = byId("close-export");
@@ -18,7 +21,8 @@ export function setupVideoExport(log) {
   const progress = byId("export-progress");
   const download = byId("download-export");
   const stream = byId("export-to-disk");
-  const supportsDisk = typeof window.showSaveFilePicker === "function";
+  const supportsDisk =
+    window.isSecureContext && typeof window.showSaveFilePicker === "function";
   byId("export-save-option").hidden = !supportsDisk;
 
   let snapshot;
@@ -123,6 +127,8 @@ export function setupVideoExport(log) {
     originalSpeed.checked = Boolean(next.originalSpeed);
     byId("export-original-speed-option").hidden = originalSpeed.disabled;
     progress.hidden = true;
+    advanced.open = false;
+    fields.parentElement.scrollTop = 0;
     dialog.showModal();
     schedule(0);
   }
@@ -130,6 +136,13 @@ export function setupVideoExport(log) {
   form.addEventListener("input", (event) => {
     if (!active && event.target !== stream) schedule();
   });
+  form.addEventListener(
+    "invalid",
+    (event) => {
+      if (advanced.contains(event.target)) advanced.open = true;
+    },
+    true,
+  );
   closeButton.addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", (event) => {
     if (!active) return;
@@ -156,15 +169,20 @@ export function setupVideoExport(log) {
     fields.disabled = true;
     closeButton.disabled = true;
     startButton.disabled = true;
+    startButton.hidden = true;
     cancelButton.hidden = false;
     progress.hidden = false;
     progress.max = settings.totalFrames;
     progress.value = 0;
     showStatus(direct ? "选择保存位置…" : "正在初始化本机渲染…");
     const started = performance.now();
+    let fileStream;
+    let fallback = "";
     try {
-      const file = direct
-        ? await window.showSaveFilePicker({
+      if (direct) {
+        let selected = false;
+        try {
+          const file = await window.showSaveFilePicker({
             suggestedName: filename,
             types: [
               {
@@ -172,10 +190,26 @@ export function setupVideoExport(log) {
                 accept: { [plan.format.mime]: [`.${plan.format.extension}`] },
               },
             ],
-          })
-        : null;
+          });
+          selected = true;
+          if (!controller.signal.aborted)
+            fileStream = await file.createWritable();
+        } catch (error) {
+          // Some browsers expose a picker that immediately rejects as canceled.
+          if (
+            controller.signal.aborted ||
+            (!selected &&
+              error.name === "AbortError" &&
+              performance.now() - started >= pickerQuickAbort)
+          )
+            throw error;
+          stream.checked = false;
+          fallback = " · 直接写入不可用，已改用普通下载";
+          log("warn", "直接写入不可用", error);
+        }
+      }
       revokeDownload();
-      showStatus("正在初始化本机渲染…");
+      showStatus(`正在初始化本机渲染…${fallback}`);
       log(
         "info",
         "视频导出",
@@ -186,20 +220,20 @@ export function setupVideoExport(log) {
       let lastStatus = 0;
       const blob = await engine.exportReplay(snapshot, settings, plan, {
         signal: controller.signal,
-        file,
+        fileStream,
         onProgress(frames) {
           const now = performance.now();
           if (frames < settings.totalFrames && now - lastStatus < 180) return;
           lastStatus = now;
           progress.value = frames;
           if (frames === settings.totalFrames)
-            showStatus("正在完成编码并封装视频…");
+            showStatus(`正在完成编码并封装视频…${fallback}`);
           else {
             const fps = Math.round(
               (frames * 1000) / Math.max(1, now - started),
             );
             showStatus(
-              `已提交 ${frames} / ${settings.totalFrames} 帧 · ${fps} 帧/秒`,
+              `已提交 ${frames} / ${settings.totalFrames} 帧 · ${fps} 帧/秒${fallback}`,
             );
           }
         },
@@ -213,7 +247,9 @@ export function setupVideoExport(log) {
         download.focus();
       }
       log("info", "视频导出完成", filename);
-      showStatus(file ? `已保存 ${filename}` : `已封装 ${filename}`);
+      showStatus(
+        fileStream ? `已保存 ${filename}` : `已封装 ${filename}${fallback}`,
+      );
     } catch (error) {
       const canceled = error.name === "AbortError";
       progress.hidden = true;
@@ -227,9 +263,17 @@ export function setupVideoExport(log) {
       fields.disabled = false;
       closeButton.disabled = false;
       cancelButton.hidden = true;
+      startButton.hidden = false;
       startButton.disabled = false;
     }
   });
 
-  return { open };
+  return {
+    open,
+    reset() {
+      if (dialog.open) return;
+      snapshot = null;
+      revokeDownload();
+    },
+  };
 }
