@@ -33,3 +33,35 @@ distributed under the Aller Font Family Free Licence Agreement.
 See public/fonts/AllerFreeLicenceAgreement.pdf and public/fonts/EULA.pdf.
 
 The result screen codes and skin system codes are adapted from danser-go by Wieku. The osu!stable judgement codes are adapated from osumania-replay-analyzer by uuUlazis. 
+
+-------------------------------------------------------------------------------
+
+osu!lazer Mania PP calculation and HUD components
+Adapted from osu! source licensed under MIT.
+
+Copyright (c) 2025 ppy Pty Ltd <contact@ppy.sh>.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+osu!lazer HUD assets
+Argon counter sprites, timing meter icons, the guest avatar, mod icons,
+the mania ruleset icon, and Classic and Retro skin sprites are from osu.Game.Resources 2026.1112.1,
+copyright ppy Pty Ltd. Venera and Torus bitmap glyph atlases are from the same
+resources package, with glyph metrics converted to JSON for browser rendering.
+See lazer-hud/venera.LICENCE and lazer-hud/torus.LICENCE for the font notices.

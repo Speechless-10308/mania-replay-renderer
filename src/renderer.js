@@ -3,8 +3,17 @@ import { FADE_IN, FLASHLIGHT, HIDDEN, upperBound } from "./format.js";
 import { makeScrollMap } from "./beatmap.js";
 import { BURST_LIFETIME, clamp01, judgementPose } from "./replay-effects.js";
 import { failureFallTime } from "./results-transition.js";
-import { stableScrollSpeed } from "./scroll-speed.js";
+import { lazerScrollSpeed, stableScrollSpeed } from "./scroll-speed.js";
 import { SkinAnimation } from "./skin-animation.js";
+import { prepareLazerHud } from "./lazer-skin.js";
+import { prepareLazerBreak } from "./lazer-break.js";
+import { drawTrianglesLane, drawTrianglesNote } from "./triangles-stage.js";
+import {
+  drawArgonHit,
+  drawArgonJudgement,
+  drawArgonLane,
+  drawArgonNote,
+} from "./argon-stage.js";
 
 export const WIDTH = (480 * 16) / 9;
 export const HEIGHT = 480;
@@ -26,7 +35,7 @@ export const HIT_COLOR = {
 };
 
 function frameAt(frames, elapsed, fps = 60) {
-  if (!frames.length) return null;
+  if (!frames?.length) return null;
   return frames[
     Math.floor((Math.max(0, elapsed) * fps) / 1000) % frames.length
   ];
@@ -102,36 +111,48 @@ export class ReplayRenderer {
     this.scrollSpeed = null;
     this.scrollDirection = "skin";
     this.fullFlashlightView = false;
+    this.width = WIDTH;
   }
 
-  async prepare(skin, keys) {
+  async prepare(skin, keys, profile = skin.format) {
+    skin = skin.lazerAssetView(profile);
     const comboPrefix = skin.config.fonts.get("comboprefix") || "score";
     const comboOverlap = Number(skin.config.fonts.get("combooverlap"));
-    const [stage, digits, star, burstSprites] = await Promise.all([
-      skin.stage(keys, Math.ceil(WIDTH)),
-      Promise.all(
-        Array.from({ length: 10 }, async (_, digit) => {
-          const sprite = await skin.load(`${comboPrefix}-${digit}`);
-          if (sprite) return sprite;
-          const image = texture(44, 64, (ctx) => {
-            ctx.font = "700 60px monospace";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillStyle = "#eef0f6";
-            ctx.fillText(String(digit), 22, 32);
-          });
-          return { image, width: 32, height: 46 };
-        }),
-      ),
-      skin.load("star2"),
-      skin.animation("comboburst-mania"),
-    ]);
+    const [stage, comboArt, star, burstSprites, comboSuffix] =
+      await Promise.all([
+        skin.stage(
+          keys,
+          profile === "lazer" ? WIDTH : Math.ceil(WIDTH),
+          profile,
+        ),
+        Promise.all(
+          Array.from({ length: 10 }, (_, digit) =>
+            skin.load(`${comboPrefix}-${digit}`),
+          ),
+        ),
+        skin.load("star2"),
+        skin.animation("comboburst-mania"),
+        profile === "lazer" ? skin.load(`${comboPrefix}-x`) : null,
+      ]);
+    const digits = comboArt.map((sprite, digit) => {
+      if (sprite) return sprite;
+      const image = texture(44, 64, (ctx) => {
+        ctx.font = "700 60px monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#eef0f6";
+        ctx.fillText(String(digit), 22, 32);
+      });
+      return { image, width: 32, height: 46 };
+    });
     const averageWidth =
       stage.columns.reduce((sum, column) => sum + column.width, 0) /
       stage.columns.length;
     return {
       stage,
       digits,
+      legacyComboDigits: comboArt,
+      comboSuffix,
       comboScale: 0.5625 * Math.min(1, averageWidth / 30),
       comboOverlap: Number.isFinite(comboOverlap) ? comboOverlap : 0,
       star,
@@ -151,7 +172,7 @@ export class ReplayRenderer {
         : stage;
   }
 
-  set(model, assets) {
+  set(model, assets, overlay) {
     this.bottomAnimation?.dispose();
     this.bottomAnimation = assets?.stage.bottom?.length
       ? new SkinAnimation(assets.stage.bottom, {
@@ -163,17 +184,39 @@ export class ReplayRenderer {
     this.assets = assets;
     this.setScrollDirection(this.scrollDirection);
     this.model = model;
+    this.lazerHud = model && prepareLazerHud(overlay?.lazerHud, model, overlay);
+    this.lazerBreak =
+      model && overlay?.lazerLayout
+        ? prepareLazerBreak(model, overlay.hudAssets)
+        : null;
+    this.argonFont = overlay?.hudAssets?.player;
     if (!model) return;
-    const scroll = makeScrollMap(model.map);
+    this.argonHits = this.stage?.argon
+      ? model.simulation.inputs.map(() => [])
+      : null;
+    if (this.argonHits) {
+      for (const hit of model.simulation.hits)
+        if (hit.result) this.argonHits[hit.column].push(hit.time);
+    }
+    let scroll = makeScrollMap(model.map);
+    if (model.mods?.some(({ acronym }) => acronym === "CS"))
+      scroll = { ...scroll, position: (time) => time, reverse: false };
     let maxEnd = -Infinity;
     this.scroll = scroll;
-    this.scrollSettings = stableScrollSpeed(
-      model.replay,
-      scroll.baseBeat,
-      model.effects.rate,
-    );
+    // The replay format determines whether scroll speed was recorded.
+    this.scrollSettings =
+      model.replay.client === "lazer"
+        ? lazerScrollSpeed(model.effects.rate)
+        : stableScrollSpeed(model.replay, scroll.baseBeat, model.effects.rate);
+    this.customCover =
+      model.mods?.find(({ acronym }) => acronym === "CO")?.settings || null;
+    if (
+      !this.customCover &&
+      model.mods?.some(({ acronym }) => acronym === "CO")
+    )
+      this.customCover = {};
     this.cover =
-      model.replay.mods & (HIDDEN | FADE_IN)
+      this.customCover || model.replay.mods & (HIDDEN | FADE_IN)
         ? coverTimeline(model.simulation.events, model.effects.rate)
         : null;
     this.notes = model.simulation.notes.map((note, order) => {
@@ -223,10 +266,9 @@ export class ReplayRenderer {
     const { map, replay } = this.model;
     const { points, shrink } = this.cover;
     const point = points[upperBound(points, time, (item) => item.time) - 1];
-    const cover = Math.max(
-      point.target,
-      point.size - (time - point.time) * shrink,
-    );
+    const cover = this.customCover
+      ? HEIGHT * Math.max(0, Math.min(1, this.customCover.coverage ?? 0.5))
+      : Math.max(point.target, point.size - (time - point.time) * shrink);
     const breaks = map.breaks || [];
     const rest = breaks[upperBound(breaks, time, (item) => item.start) - 1];
     const opacity = !rest
@@ -234,7 +276,10 @@ export class ReplayRenderer {
       : time < rest.end
         ? clamp01(1 - (time - rest.start) / 1000)
         : clamp01((time - rest.end) / 625);
-    const hidden = Boolean(replay.mods & HIDDEN);
+    const hidden = this.customCover
+      ? this.customCover.direction === 1 ||
+        this.customCover.direction === "AgainstScroll"
+      : Boolean(replay.mods & HIDDEN);
     const feather = 20;
     const edge = hidden ? stage.hit - cover - feather : cover + feather;
     this.drawCover(
@@ -317,8 +362,9 @@ export class ReplayRenderer {
   drawKeys(stage, keys, keyAges) {
     const { surface } = this;
     for (const [i, column] of stage.columns.entries()) {
-      // Stable switches back to the idle receptor 80 chart ms after release.
-      const pressed = Boolean(keys & (1 << i)) || keyAges?.[i] < 80;
+      // lazer's receptor delay runs at the modded gameplay clock rate.
+      const delay = stage.lazerLegacy ? 80 * this.model.effects.rate : 80;
+      const pressed = Boolean(keys & (1 << i)) || keyAges?.[i] < delay;
       const sprite = pressed ? column.pressed || column.key : column.key;
       const height = sprite ? sprite.height / 1.6 : HEIGHT - stage.hit;
       const y = stage.upsideDown ? 0 : HEIGHT - height;
@@ -442,8 +488,22 @@ export class ReplayRenderer {
   drawNote(note, column, stage, time, location, speed) {
     const hold = note.end > note.time;
     const span = note.spans.find(([start, end]) => time >= start && time < end);
-    const head = span ? stage.hit : stage.hit - (note.start - location) * speed;
+    const travellingHold =
+      this.model?.scoringMode !== "lazer" ||
+      (span === note.spans[0] && time >= note.time && note.head > 0);
+    const head =
+      span && travellingHold
+        ? stage.hit
+        : stage.hit - (note.start - location) * speed;
     const tail = stage.hit - (note.stop - location) * speed;
+    if (stage.argon) {
+      drawArgonNote(this, column, head, tail, hold, Boolean(span));
+      return;
+    }
+    if (stage.triangles) {
+      drawTrianglesNote(this, stage, column, head, tail, hold, Boolean(span));
+      return;
+    }
     const screen = (value) => (stage.upsideDown ? HEIGHT - value : value);
     const noteHeight = (sprite) =>
       sprite ? (stage.noteHeightScale * sprite.height) / sprite.width : 6.2;
@@ -589,6 +649,7 @@ export class ReplayRenderer {
         this.drawCover(0, WIDTH, 231, 48, true, opacity);
       }
       if (drawOverlay) drawOverlay(time, state);
+      if (fall === null) this.lazerBreak?.(this, time, state);
     }
     surface.end();
   }
@@ -609,35 +670,60 @@ export class ReplayRenderer {
         : this.scrollSpeed * scalePerStep;
     const windowBefore = position - (HEIGHT - stage.hit + 25) / speed;
     const windowAfter = position + (stage.hit + 25) / speed;
-    this.drawComboBursts(time, hit);
-    this.rect(stage.start, 0, width, HEIGHT, "#000000");
-    stage.columns.forEach((column) => {
-      this.rect(column.left, 0, column.width, HEIGHT, column.backdrop);
+    const keyAges = simulation.inputs.map((input) => {
+      const edge = input[upperBound(input, time, (event) => event.time) - 1];
+      return edge ? time - edge.time : Infinity;
+    });
+    if (!stage.argon && !stage.triangles) this.drawComboBursts(time, hit);
+    if (stage.argon) {
+      stage.columns.forEach((column, index) => {
+        drawArgonLane(
+          this,
+          column,
+          Boolean(state.keys & (1 << index)),
+          keyAges[index] / effects.rate,
+        );
+      });
+    } else if (stage.triangles) {
+      stage.columns.forEach((column, index) => {
+        drawTrianglesLane(
+          this,
+          stage,
+          column,
+          Boolean(state.keys & (1 << index)),
+          keyAges[index] / effects.rate,
+        );
+      });
+    } else {
+      this.rect(stage.start, 0, width, HEIGHT, "#000000");
+      stage.columns.forEach((column) => {
+        this.rect(column.left, 0, column.width, HEIGHT, column.backdrop);
+        this.rect(
+          column.left,
+          0,
+          column.markerWidth,
+          HEIGHT,
+          stage.separator,
+          0.8,
+        );
+      });
       this.rect(
-        column.left,
+        stage.end - stage.lastLineWidth,
         0,
-        column.markerWidth,
+        stage.lastLineWidth,
         HEIGHT,
         stage.separator,
         0.8,
       );
-    });
-    this.rect(
-      stage.end - stage.lastLineWidth,
-      0,
-      stage.lastLineWidth,
-      HEIGHT,
-      stage.separator,
-      0.8,
-    );
-    for (const [sprite, left] of [
-      [stage.left, true],
-      [stage.right, false],
-    ]) {
-      const w = sprite ? sprite.width / 1.6 : 2;
-      const x = left ? stage.start - w : stage.end;
-      if (sprite) surface.draw(sprite.image, x, 0, w, HEIGHT);
-      else this.rect(x, 0, w, HEIGHT, "#879db5", 0.6);
+      for (const [sprite, left] of [
+        [stage.left, true],
+        [stage.right, false],
+      ]) {
+        const w = sprite ? sprite.width / 1.6 : 2;
+        const x = left ? stage.start - w : stage.end;
+        if (sprite) surface.draw(sprite.image, x, 0, w, HEIGHT);
+        else this.rect(x, 0, w, HEIGHT, "#879db5", 0.6);
+      }
     }
     const barStart = upperBound(this.bars, windowBefore);
     for (
@@ -646,32 +732,39 @@ export class ReplayRenderer {
       index++
     ) {
       const y = visualY(stage.hit - (this.bars[index] - position) * speed);
+      if (stage.argon && (y < stage.top || y > HEIGHT - stage.top)) continue;
       this.rect(stage.start, y, width, stage.lineWidth, stage.barline, 0.7);
     }
-    const keyAges = simulation.inputs.map((input) => {
-      const edge = input[upperBound(input, time, (event) => event.time) - 1];
-      return edge ? time - edge.time : Infinity;
-    });
     stage.columns.forEach((column, index) => {
       const held = Boolean(state.keys & (1 << index));
-      const age = keyAges[index];
-      if (!held && age >= 130) return;
+      const age = keyAges[index] / (stage.lazerLegacy ? effects.rate : 1);
+      const duration = stage.lazerLegacy ? 250 : 130;
+      if (!held && age >= duration) return;
       const light = frameAt(stage.stageLight, age, stage.stageLightFrameRate);
       if (!light?.image) return;
-      const height = light.height / 1.6;
+      const height =
+        (light.height / 1.6) *
+        (stage.lazerLegacy && !held ? 1 - age / duration : 1);
       surface.draw(
         light.image,
         column.left,
         visualY(stage.lightY) - (stage.upsideDown ? 0 : height),
         column.width,
         height,
-        held ? 0.68 : 0.65 * (1 - age / 130),
-        true,
+        stage.lazerLegacy
+          ? held
+            ? 1
+            : 1 - age / duration
+          : held
+            ? 0.68
+            : 0.65 * (1 - age / duration),
+        !stage.lazerLegacy,
         stage.upsideDown,
         { tint: column.glow || undefined },
       );
     });
-    if (stage.keysUnderNotes) this.drawKeys(stage, state.keys, keyAges);
+    if (!stage.argon && !stage.triangles && stage.keysUnderNotes)
+      this.drawKeys(stage, state.keys, keyAges);
     if (stage.hint) {
       const height = stage.hint.height * 0.9;
       surface.draw(
@@ -685,7 +778,7 @@ export class ReplayRenderer {
         stage.upsideDown,
       );
     }
-    if (stage.judgementLine)
+    if (!stage.argon && stage.judgementLine)
       this.rect(stage.start, hit, width, 1, stage.hitLine);
     const first = upperBound(this.notes, windowBefore, (note) => note.maxEnd);
     const last = upperBound(this.notes, windowAfter, (note) => note.low);
@@ -717,7 +810,8 @@ export class ReplayRenderer {
         );
       }
     this.drawVisibility(time, stage);
-    if (!stage.keysUnderNotes) this.drawKeys(stage, state.keys, keyAges);
+    if (!stage.argon && !stage.triangles && !stage.keysUnderNotes)
+      this.drawKeys(stage, state.keys, keyAges);
     const bottom = this.bottomAnimation?.frame(time);
     if (bottom) {
       // StageBottom uses native SD dimensions in the 480-high playfield.
@@ -731,6 +825,15 @@ export class ReplayRenderer {
     }
 
     stage.columns.forEach((column, index) => {
+      if (stage.argon) {
+        const lane = this.argonHits[index];
+        for (let i = upperBound(lane, time) - 1; i >= 0; i--) {
+          const age = (time - lane[i]) / effects.rate;
+          if (age >= 200) break;
+          drawArgonHit(this, column, age);
+        }
+        return;
+      }
       const held = Boolean(state.keys & (1 << index));
       const age = keyAges[index];
       if (!held && age >= 180) return;
@@ -754,18 +857,26 @@ export class ReplayRenderer {
 
     const hitEvent = simulation.hits[state.hitIndex - 1];
     const age = hitEvent ? (time - hitEvent.time) / effects.rate : Infinity;
-    if (age < 220) {
+    if (stage.argon) {
+      if (hitEvent)
+        drawArgonJudgement(this, center, hitEvent, age, this.argonFont);
+    } else if (age < 220) {
       const pose = judgementPose(
         hitEvent.result,
         age,
         hitEvent.noteId,
-        effects.judgementAlphas[state.hitIndex - 1],
+        stage.lazerLegacy ? 0 : effects.judgementAlphas[state.hitIndex - 1],
       );
-      const sprite = frameAt(stage.judgements.get(hitEvent.result), age);
+      const sprite = frameAt(
+        stage.judgements.get(hitEvent.result),
+        age,
+        stage.lazerLegacy ? 20 : 60,
+      );
       const y = visualY(stage.judgementY);
       if (sprite) {
-        const w = sprite.width * 0.5 * pose.scale;
-        const h = sprite.height * 0.5 * pose.scale;
+        const unit = stage.lazerLegacy ? 480 / 768 : 0.5;
+        const w = sprite.width * unit * pose.scale;
+        const h = sprite.height * unit * pose.scale;
         surface.draw(
           sprite.image,
           center - w / 2,
@@ -789,7 +900,7 @@ export class ReplayRenderer {
     }
 
     const combo = effects.comboAt(time);
-    if (combo) {
+    if (combo && !this.lazerHud) {
       const breaking = combo.color === "break";
       const tint = breaking
         ? stage.comboBreakColor

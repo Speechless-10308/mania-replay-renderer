@@ -1,6 +1,6 @@
 # osu!mania 回放渲染器
 
-本地预览 osu!stable 的原生 osu!mania 回放。浏览器负责解包、判定计算和渲染，页面可作为静态文件托管。
+本地预览 osu!stable 和 osu!lazer 的原生 osu!mania 回放。浏览器负责解包、判定计算和渲染，页面可作为静态文件托管。
 
 [在线打开 osu!mania 回放渲染器](https://speechless-10308.github.io/mania-replay-renderer/)
 
@@ -26,6 +26,10 @@ HD 和 FI 的渐隐区域随连击增长。含 FL 的回放可在右侧勾选「
 - 自动找不到匹配版本时，可以点「导入本地谱面」，再选择 `.osz` 谱面包或原谱文件夹，也可以手动填写谱面集 ID。
 - 如果导出的 `.osz` 因 `.osu` 内容变化而匹配失败，在 osu!stable 编辑器用「打开歌曲文件夹」找到 `Songs` 下对应的歌曲目录，再从「导入本地谱面」里选择文件夹。原始 `.osu` 仍按回放的 MD5 匹配。[osu! 编辑器菜单](https://osu.ppy.sh/wiki/en/Client/Beatmap_editor/Menu)
 - 皮肤支持 `.osk`、含 `skin.ini` 的 `.zip` 和文件夹。开启「记住皮肤」时，浏览器通过 IndexedDB 保存当前皮肤，下次打开同一站点自动恢复。关闭记忆或恢复默认皮肤会清除已保存的皮肤。支持常用 mania 列宽、位置、轨道、受击动画、长押素材、计数贴图和 `@2x` 贴图。
+
+在「更多设置 → 计分模式」可以跟随回放格式，或手动使用 stable / lazer 规则。stable 回放切到 lazer 会添加 Classic，结算可切换 lazer 的旧成绩换算值与按键帧重算值。lazer 回放切到 stable 会以 stable 规则重算按键帧。切换计分模式时，stable 回放仍使用记录中的滚速。原生 lazer 回放没有滚速记录，默认使用 8，可以手动调整。结算固定使用英文，视频片尾使用导出时选中的成绩来源。
+
+皮肤格式独立识别。识别 lazer 导出的 `skininfo.json` 和 `MainHUDComponents.json`，支持自定义分数、准确率、连击、最高连击、六档判定、按键计数、生命条、进度和时差条的常用布局。不支持的组件会在导入皮肤后列出。
 
 回放、皮肤和本地谱面文件在浏览器里处理。在线查找会向镜像发送谱面的 MD5 或谱面集 ID。
 
@@ -62,7 +66,7 @@ Score V2 和 Mirror 徽标随默认皮肤发布，素材取自 osu! Wiki 的 sta
 
 右侧设置下方的「导出视频」支持 480p–4K、24–240 FPS、编码预设、截取区间、片尾结算和音乐。视频用硬件 WebCodecs 编码，绘制使用 WebGL。支持文件选择器的浏览器可直接写入磁盘。从预览左上角打开调试面板（D），可拖动标题栏移动窗口，也可查看最近 5 秒的 1% Low 和最长帧，便于比较预览卡顿。
 
-回放滚动支持 stable 的开头反向 SV 和谱面里的瞬间位移。游戏原生键位和 Mirror 可播放，改键数和 Random 暂不可用。当前范围仍是原生 stable 回放，lazer 回放、storyboard 图形和背景视频留待后续实现。
+回放滚动支持 stable 的开头反向 SV 和谱面里的瞬间位移。lazer 回放支持固定倍速设置、Difficulty Adjust、No Release、Hold Off、Invert、Constant Speed 和带种子的 Random 等。改键数、转换谱面、动态倍速、部分模组特效、storyboard 图形和背景视频仍有兼容限制。
 
 ## 判定与计分验证
 
@@ -76,7 +80,7 @@ Score V2 和 Mirror 徽标随默认皮肤发布，素材取自 osu! Wiki 的 sta
 - `src/stable-judgement.js` 按原始帧顺序处理判定，包括按键状态未变化的帧。ScoreV1 将长押头尾误差合成一个判定，按住产生的 100 ms tick 只加入连击。ScoreV2 分别判头和尾，断按清空连击，tick 不进入该模式的连击。
 - `src/stable-score.js` 按判定事件顺序计分。ScoreV1 使用基础分、奖励系数和贯穿整局的连击。ScoreV2 的 20 万奖励分按连击的对数加权，MAX 和 300 同为 300 分。80 万准确率分使用 `acc ** (2 + 2 * acc)`，并乘已判定数占比。ScoreV1 的准确率将 MAX 按 300 计，ScoreV2 将其按 305 计。
 - GHOST 的 4,851 个物件与 Mania Replay Master 原生运行逐一对齐，发现 12 个判定不同，其中 1 个为长押。按键状态机保留每次判定、断按与 tick。GHOST 的重算轨迹有 217 个 tick 和 1 次通过长押体触发的断连击。
-- GHOST 用本机 lazer 2026.1117.0 的 `ReplayPlayer` 和 Classic 模组运行，得到 805,532 分、95.09%、779×。4,665 个普通音符有 55 个判定不同。186 条长押每条产生头、尾判定，所以两者判定计数的分母不同。
+- GHOST 用本机 lazer 2026.1117.0 的 `ReplayPlayer` 和 Classic 模组运行，得到 805,532 分、95.08%、779×。lazer 显示准确率时截断到百分比小数点后两位。4,665 个普通音符有 55 个判定不同。186 条长押每条产生头、尾判定，所以两者判定计数的分母不同。
 - 网页与 Mania Replay Analyzer 的离线引擎对照时，GHOST 的 4,851 个和 Yoru 的 17,640 个计分事件在物件、档位、时间和提交顺序上均一致。ScoreV2 的 combo 奖励权重、公式和最终取整另外与本机 stable 的计分代码核对。
 
 上述验证覆盖本工作区的两个 stable 回放。即时 HUD 按回放时间计算滚动显示，结算使用实际判定累计值。Yoru 的 4.330 秒处，网页显示 5,975 分、98.47%、123×，参考截图显示 5,966 分、98.47%、123×。

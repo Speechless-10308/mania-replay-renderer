@@ -2,6 +2,10 @@ import { LocalizedError, t } from "./i18n.js";
 import { unzipSync } from "fflate";
 import { JUDGEMENTS } from "./format.js";
 import { soundFile, soundPath } from "./sound-assets.js";
+import { lazerSkinFile, parseLazerSkin } from "./lazer-skin.js";
+import { argonStage } from "./argon-stage.js";
+import { trianglesStage } from "./triangles-stage.js";
+import { builtinSkinImages } from "./lazer-builtins.js";
 
 const skinPath = (value) =>
   value
@@ -13,6 +17,7 @@ const skinPath = (value) =>
     .toLowerCase();
 const spriteName = (name) => skinPath(name).replace(/@2x$/, "");
 const hidden = { width: 1, height: 1, image: null };
+let classicLazerAssets;
 const headNames = {
   320: "300g",
   300: "300",
@@ -57,7 +62,9 @@ export function parseSkin(text) {
 const MAX_SKIN_FILE = 16 * 1024 * 1024;
 export const MAX_SKIN_PACKAGE = 128 * 1024 * 1024;
 const isSkinAsset = (name) =>
-  /(?:\.png|(?:^|[/\\])skin\.ini)$/i.test(name) || soundFile.test(name);
+  /(?:\.png|(?:^|[/\\])skin\.ini)$/i.test(name) ||
+  soundFile.test(name) ||
+  lazerSkinFile.test(name);
 
 export function skinFolderAssets(files) {
   const entries = files
@@ -73,9 +80,21 @@ function relativeAssets(files) {
   const ini = entries
     .filter(([path]) => /(?:^|\/)skin\.ini$/i.test(path))
     .sort(([a], [b]) => a.split("/").length - b.split("/").length)[0];
-  if (!ini) throw new LocalizedError("所选皮肤缺少 skin.ini。");
-  const [iniPath, config] = ini;
-  const base = iniPath.slice(0, -"skin.ini".length);
+  const info = entries
+    .filter(([path]) => /(?:^|\/)skininfo\.json$/i.test(path))
+    .sort(([a], [b]) => a.split("/").length - b.split("/").length)[0];
+  const hud = entries
+    .filter(([path]) => /(?:^|\/)mainhudcomponents\.json$/i.test(path))
+    .sort(([a], [b]) => a.split("/").length - b.split("/").length)[0];
+  if (!ini && !info && !hud)
+    throw new LocalizedError("所选皮肤缺少 skin.ini。");
+  const root = (info || ini || hud)[0];
+  const base = root.slice(0, root.lastIndexOf("/") + 1);
+  const find = (file) =>
+    entries.find(
+      ([path]) => path.toLowerCase() === (base + file).toLowerCase(),
+    )?.[1];
+  const config = find("skin.ini");
   const blob = (data, type) =>
     data instanceof Blob ? data : new Blob([data], { type });
   const images = new Map(
@@ -102,7 +121,13 @@ function relativeAssets(files) {
         () => blob(data),
       ]),
   );
-  return { config, images, sounds };
+  return {
+    config,
+    images,
+    sounds,
+    info: find("skininfo.json"),
+    hud: find("mainhudcomponents.json"),
+  };
 }
 
 function readImage(blob) {
@@ -129,11 +154,44 @@ export class Skin {
     files = new Map(),
     label = "内置皮肤",
     sounds = new Map(),
+    lazer = null,
   ) {
     this.config = parseSkin(typeof config === "string" ? config : "");
-    this.files = files;
+    const theme = lazer?.theme;
+    this.files = new Map();
+    const builtin =
+      theme === "classic"
+        ? ["classic"]
+        : theme === "retro"
+          ? ["classic", "retro"]
+          : [];
+    for (const preset of builtin) {
+      if (preset === "retro") {
+        for (const key of this.files.keys())
+          if (key.startsWith("scorebar-")) this.files.delete(key);
+      }
+      for (const name of builtinSkinImages[preset]) {
+        const key = skinPath(name);
+        if (!key.endsWith("@2x")) this.files.delete(`${key}@2x`);
+        this.files.set(key, async () => {
+          const base = import.meta.env?.BASE_URL || "./";
+          return (await fetch(`${base}lazer-hud/${preset}/${name}`)).blob();
+        });
+      }
+    }
+    for (const [key, read] of files) {
+      if (!key.endsWith("@2x") && !files.has(`${key}@2x`))
+        this.files.delete(`${key}@2x`);
+      this.files.set(key, read);
+    }
+    if (theme === "retro") {
+      for (const key of ["scoreoverlap", "combooverlap"])
+        if (!this.config.fonts.has(key)) this.config.fonts.set(key, "3");
+    }
     this.sounds = sounds;
-    this.name = this.config.general.get("name") || label;
+    this.name = lazer?.name || this.config.general.get("name") || label;
+    this.lazer = lazer;
+    this.format = lazer ? "lazer" : "stable";
     this.sprites = new Map();
     this.fallback = null;
   }
@@ -143,15 +201,35 @@ export class Skin {
       filter: ({ name, originalSize }) =>
         isSkinAsset(name) && originalSize < MAX_SKIN_FILE,
     });
-    const { config, images, sounds } = relativeAssets(Object.entries(files));
-    return new Skin(new TextDecoder().decode(config), images, label, sounds);
+    const { config, images, sounds, info, hud } = relativeAssets(
+      Object.entries(files),
+    );
+    const decode = (data) => (data ? new TextDecoder().decode(data) : "");
+    return new Skin(
+      decode(config),
+      images,
+      label,
+      sounds,
+      parseLazerSkin(decode(info), decode(hud)),
+    );
   }
 
   static async fromFolder(entries, label) {
-    const { config, images, sounds } = relativeAssets(
+    const { config, images, sounds, info, hud } = relativeAssets(
       entries.map(({ path, data }) => [path, data]),
     );
-    return new Skin(await config.text(), images, label, sounds);
+    const [text, metadata, layout] = await Promise.all([
+      config?.text(),
+      info?.text(),
+      hud?.text(),
+    ]);
+    return new Skin(
+      text,
+      images,
+      label,
+      sounds,
+      parseLazerSkin(metadata, layout),
+    );
   }
 
   static async fromLocal(files, base = "./__local/skin/") {
@@ -227,6 +305,26 @@ export class Skin {
     );
   }
 
+  // SkinManager.AllSources puts Classic behind every imported legacy skin.
+  lazerAssetView(profile) {
+    if (
+      profile !== "lazer" ||
+      (this.format !== "stable" &&
+        this.lazer?.theme !== "legacy" &&
+        this.lazer?.theme !== "retro")
+    )
+      return this;
+    const view = Object.create(this);
+    view.fallback = classicLazerAssets ||= new Skin(
+      "",
+      new Map(),
+      "osu! classic",
+      new Map(),
+      { theme: "classic" },
+    );
+    return view;
+  }
+
   async ownAnimation(name) {
     const frames = [];
     for (let i = 0; i < 240; i++) {
@@ -293,7 +391,7 @@ export class Skin {
     return this.fallback?.stageBottom(key) || [];
   }
 
-  async stage(keys, viewportWidth = Infinity) {
+  async stage(keys, viewportWidth = Infinity, profile = this.format) {
     const fields = this.config.mania.get(keys) || new Map();
     const get = (key, fallback) => fields.get(key.toLowerCase()) || fallback;
     const art = async (key, fallback) => {
@@ -372,12 +470,17 @@ export class Skin {
       const [r, g, b, a] = parts;
       return `rgba(${r},${g},${b},${a / 255})`;
     };
-    const start = number("ColumnStart", 136, -Infinity, Infinity);
-    const rightMargin = number("ColumnRight", 19, -Infinity, Infinity);
-    const position = Math.min(start, viewportWidth - rightMargin);
     const width =
       widths.reduce((total, value) => total + value, 0) +
       spacing.reduce((total, value) => total + value, 0);
+    const centered = profile === "lazer" && Number.isFinite(viewportWidth);
+    const start = centered
+      ? Math.max(0, (viewportWidth - width) / 2)
+      : number("ColumnStart", 136, -Infinity, Infinity);
+    const rightMargin = centered
+      ? 0
+      : number("ColumnRight", 19, -Infinity, Infinity);
+    const position = Math.min(start, viewportWidth - rightMargin);
     // The right margin shrinks both lanes and gaps when the stage would overflow.
     const available =
       viewportWidth - position - Math.min(rightMargin, viewportWidth - start);
@@ -466,10 +569,11 @@ export class Skin {
           ),
         ),
       ]);
-    return {
+    const stage = {
       start: position,
       end,
       columns,
+      lazerLegacy: profile === "lazer" && !this.lazer?.argon,
       left,
       right,
       bottom: this.stageBottom(get("StageBottom", "mania-stage-bottom")),
@@ -510,5 +614,12 @@ export class Skin {
       stageLightFrameRate: number("LightFramePerSecond", 60, 1, 120),
       judgements: new Map(JUDGEMENTS.map((value, i) => [value, judgements[i]])),
     };
+    if (!fields.size) {
+      if (this.lazer?.argon)
+        return argonStage(stage, viewportWidth, this.lazer.argonPro);
+      if (this.lazer?.theme === "triangles")
+        return trianglesStage(stage, viewportWidth);
+    }
+    return stage;
   }
 }

@@ -11,7 +11,6 @@ import {
   canEncodeVideo,
 } from "mediabunny";
 import { HEIGHT, ReplayRenderer, WIDTH } from "./renderer.js";
-import { NIGHTCORE } from "./format.js";
 import {
   failureAudio,
   failureFallTime,
@@ -101,7 +100,7 @@ async function addSoundtrack(source, snapshot, settings, check) {
     : [];
   const origin = (settings.start * audioRate) / 1000;
   const stretch =
-    track && settings.rate !== 1 && !(model.replay.mods & NIGHTCORE)
+    track && settings.rate !== 1 && !model.adjustPitch
       ? stretchMusic(channels, origin, settings.rate)
       : null;
   const gameplaySamples = Math.ceil(
@@ -255,7 +254,7 @@ export async function exportReplay(
     renderer.scrollSpeed = snapshot.scrollSpeed;
     renderer.fullFlashlightView = settings.fullFlashlightView;
     renderer.setScrollDirection(snapshot.scrollDirection);
-    renderer.set(snapshot.model, snapshot.model.assets);
+    renderer.set(snapshot.model, snapshot.model.assets, snapshot.skin);
     await document.fonts?.ready;
     check();
     const overlay = createVideoOverlay(renderer, snapshot, settings);
@@ -337,7 +336,7 @@ export async function exportReplay(
           fall,
         );
       } else {
-        overlay.results(black);
+        overlay.results(black, elapsed - resultsRevealTime);
       }
       await video.add(frame / settings.fps, 1 / settings.fps);
       if (performance.now() - lastYield >= 16) {

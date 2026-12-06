@@ -1,9 +1,29 @@
 // Chinese is the source copy. Keep any interpolation names in the English translation.
 export const english = {
+  当前进度: "Current progress",
+  准确率: "Accuracy",
+  评级: "Grade",
+  "osu!stable 皮肤规则": "osu!stable skin rules",
+  "osu!lazer 旧皮肤规则": "osu!lazer legacy skin rules",
+  选择回放头像: "Choose replay avatar",
+  "请选择不超过 8 MiB、边长不超过 4096 像素的 PNG、JPEG 或 WebP 图片。":
+    "Choose a PNG, JPEG or WebP image up to 8 MiB and 4096 pixels per side.",
+  计分模式: "Scoring mode",
+  跟随回放: "Follow replay",
+  跟随皮肤: "Follow skin",
+  "使用 stable 规则重算 lazer 输入。":
+    "Recalculates lazer inputs using stable rules.",
+  "部分模组尚未完整模拟：{mods}": "Mods with incomplete simulation: {mods}",
+  "lazer 回放成绩数据无效。": "Invalid lazer score data.",
+  "lazer 皮肤布局 JSON 无效。": "Invalid lazer skin layout JSON.",
+  "此皮肤含暂未支持的组件：{components}":
+    "Unsupported components in this skin: {components}",
+  "解压后的回放数据超过 {limit} MiB。":
+    "Decompressed replay data exceeds {limit} MiB.",
   "osu!mania 回放渲染器 · OSR 在线预览与视频导出":
     "osu!mania Replay Renderer · OSR Preview & Video Export",
-  "在浏览器中打开 osu!stable 的 osu!mania .osr 回放，自动查找匹配谱面，支持自定义皮肤、变速预览和 MP4 或 WebM 视频导出。":
-    "Open osu!stable mania .osr replays in your browser, find matching beatmaps, use custom skins and export MP4 or WebM video.",
+  "在浏览器中打开 osu!stable 和 osu!lazer 的 osu!mania .osr 回放，自动查找匹配谱面，支持自定义皮肤、变速预览和 MP4 或 WebM 视频导出。":
+    "Open osu!stable and osu!lazer mania .osr replays in your browser, find matching beatmaps, use custom skins and export MP4 or WebM video.",
   "osu!mania 回放入门指南 · 打开 OSR 与导出视频":
     "osu!mania Replay Guide · Open OSR Files and Export Video",
   "了解如何打开 osu!mania 的 .osr 回放、找回匹配的谱面、导入皮肤，以及在浏览器中把回放导出为 MP4 或 WebM 视频。":

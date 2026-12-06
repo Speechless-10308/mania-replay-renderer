@@ -1,6 +1,7 @@
 import { LocalizedError } from "./i18n.js";
 import { MAX_BEATMAP_PACKAGE, readBeatmapArchive } from "./beatmap.js";
 import { parseFrames, readReplay } from "./format.js";
+import { readLazerScoreInfo } from "./lazer-score.js";
 import { samples } from "./samples.js";
 import decoderUrl from "lzma/src/lzma-d.js?url";
 
@@ -9,13 +10,22 @@ const layoutMods = (1 << 21) | (1 << 25) | (7 << 26) | (1 << 24) | (31 << 15);
 
 export async function loadReplay(buffer) {
   const replay = readReplay(new Uint8Array(buffer));
-  if (replay.version >= 30000000)
-    throw new LocalizedError("当前版本支持 osu!stable 回放。");
-  if (replay.mods & layoutMods)
+  if (replay.client === "stable" && replay.mods & layoutMods)
     throw new LocalizedError(
       "当前版本支持原版键位和 Mirror，暂不支持改变键位或随机排列的模组。",
     );
-  const source = await new Promise((resolve, reject) => {
+  const [source, scoreInfo] = await Promise.all([
+    decompressReplay(replay.compressed, 64 * 1024 * 1024),
+    replay.compressedScoreInfo &&
+      decompressReplay(replay.compressedScoreInfo, 1024 * 1024),
+  ]);
+  if (scoreInfo)
+    Object.assign(replay, readLazerScoreInfo(scoreInfo, replay.counts));
+  return { ...replay, ...parseFrames(source, replay.client) };
+}
+
+function decompressReplay(compressed, limit) {
+  return new Promise((resolve, reject) => {
     const worker = new Worker(decoderUrl);
     const finish = (settle, result) => {
       clearTimeout(timeout);
@@ -28,7 +38,8 @@ export async function loadReplay(buffer) {
     );
     worker.onmessage = ({ data }) => {
       if (data.action !== 2) return;
-      if (typeof data.result === "string") finish(resolve, data.result);
+      if (typeof data.result === "string" && data.result.length <= limit)
+        finish(resolve, data.result);
       else
         finish(
           reject,
@@ -46,9 +57,8 @@ export async function loadReplay(buffer) {
           ? new Error(event.message)
           : new LocalizedError("浏览器无法启动回放解压线程。"),
       );
-    worker.postMessage({ action: 2, cbn: 1, data: replay.compressed });
+    worker.postMessage({ action: 2, cbn: 1, data: compressed });
   });
-  return { ...replay, ...parseFrames(source) };
 }
 
 function timedSignal(parent, timeout) {

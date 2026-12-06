@@ -1,4 +1,7 @@
-export function setupPreviewControls(app) {
+export function setupPreviewControls(
+  app,
+  { overSkinProgress = () => false } = {},
+) {
   const find = (id) => app.querySelector(`#${id}`);
   const chrome = find("preview-chrome");
   const tools = find("preview-tools");
@@ -98,6 +101,7 @@ export function setupPreviewControls(app) {
     if (tools.hidden) return;
 
     const overPanel = openSide && panels[openSide].panel.contains(event.target);
+    const overProgress = overSkinProgress(event);
     const atBottom =
       !overDiagnostics &&
       (height - y < Math.min(96, height * 0.25) ||
@@ -105,7 +109,7 @@ export function setupPreviewControls(app) {
     if (!pinned && !overPanel) {
       const sideWidth = width * 0.3;
       const side =
-        atTop || atBottom || overDiagnostics
+        atTop || atBottom || overDiagnostics || overProgress
           ? null
           : x < sideWidth
             ? "left"
@@ -115,7 +119,9 @@ export function setupPreviewControls(app) {
       if (side !== suppressed) suppressed = null;
       showPanel(side === suppressed ? null : side);
     }
-    showTransport(!openSide && (transportPinned || atBottom));
+    showTransport(
+      !openSide && (transportPinned || (atBottom && !overProgress)),
+    );
   });
 
   app.addEventListener("pointerleave", (event) => {

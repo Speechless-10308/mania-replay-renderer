@@ -1,8 +1,15 @@
 import { texture } from "./graphics.js";
-import { accuracy, grade, SCORE_V2 } from "./format.js";
+import { formatAccuracy, replayScore } from "./replay-score.js";
 import { plotHitErrorMeter } from "./hit-error-meter.js";
 import { numberGlyphs, rankBadge } from "./skin-display.js";
 import { HIT_COLOR, HIT_LABEL, HEIGHT } from "./renderer.js";
+import { createLazerResults } from "./lazer-results.js";
+import {
+  lazerHudMargin,
+  lazerModGap,
+  lazerModTop,
+  lazerScreenUnit,
+} from "./lazer-mod-flow.js";
 import {
   rankingAccuracy,
   rankingCombo,
@@ -48,11 +55,18 @@ function drawLabel(
 function resultScreen(snapshot, numbers, image, bar) {
   const { model, skin, result } = snapshot;
   const { simulation, replay } = model;
-  const failed = simulation.failureTime != null;
-  const score = failed ? replay.score : simulation.at(Infinity).score;
-  const counts = failed ? replay.counts : simulation.counts;
-  const maxCombo = failed ? replay.combo : simulation.maxCombo;
-  const ranking = grade({ counts, mods: replay.mods });
+  const {
+    score,
+    counts,
+    combo: maxCombo,
+    rank: ranking,
+    accuracy,
+  } = result.score ||
+  replayScore(
+    replay,
+    model.scoringMode || "stable",
+    simulation.failureTime === null ? simulation : null,
+  );
   const layers = [];
   const picture = (
     source,
@@ -152,10 +166,7 @@ function resultScreen(snapshot, numbers, image, bar) {
   if (acc) draw(acc, 405, 675, size);
   else label("Accuracy", 405, 675, 69);
   drawNumber(`${maxCombo}×`, rankingCombo);
-  drawNumber(
-    `${(accuracy(counts, Boolean(replay.mods & SCORE_V2)) * 100).toFixed(2)}%`,
-    rankingAccuracy,
-  );
+  drawNumber(formatAccuracy(accuracy, model.scoringMode), rankingAccuracy);
 
   const badge = rankBadge(skin, ranking, replay.mods);
   if (badge)
@@ -171,11 +182,21 @@ function resultScreen(snapshot, numbers, image, bar) {
       weight: 700,
       color: "#ff7e35",
     });
-  skin.modSprites.forEach(([mod, sprite], index) => {
-    const x = 1786 - index * 99;
-    if (sprite) draw(sprite, x, 537, 94 / sprite.width);
-    else label(mod, x + 47, 560, 25, { align: "center" });
-  });
+  const rankingMods = skin.lazerMods
+    ? [...skin.modSprites].reverse()
+    : skin.modSprites;
+  let modRight = 1880;
+  for (const [mod, sprite] of rankingMods) {
+    const height = skin.lazerMods ? 67.5 : 94;
+    const width =
+      skin.lazerMods && sprite
+        ? (height * sprite.width) / sprite.height
+        : height;
+    const x = modRight - width;
+    if (sprite) draw(sprite, x, 537, width / sprite.width);
+    else label(mod, x + width / 2, 560, 25, { align: "center" });
+    modRight = x - 5;
+  }
   const graph = art("ranking-graph");
   if (graph?.image) picture(graph.image, 360, 855, 446, 214);
   if (result.graph) picture(result.graph, 360, 855);
@@ -240,9 +261,12 @@ export function createVideoOverlay(renderer, snapshot, settings) {
   });
   const rings = new Map();
   const mods = skin.modSprites.map(([label, sprite]) => ({
+    width: skin.lazerMods
+      ? (67.5 * (sprite?.width ?? 80)) / (sprite?.height ?? 80)
+      : 94,
     opacity:
       (label === "FL" && settings.fullFlashlightView) ||
-      (["DT", "NC", "HT"].includes(label) && settings.originalSpeed)
+      (["DT", "NC", "HT", "DC"].includes(label) && settings.originalSpeed)
         ? 0.4
         : 1,
     sprite:
@@ -253,10 +277,40 @@ export function createVideoOverlay(renderer, snapshot, settings) {
         drawLabel(ctx, label, 47, 35, 20, { align: "center" });
       }),
   }));
-  const result =
-    (settings.resultFrames ?? settings.totalFrames > settings.gameplayFrames)
-      ? resultScreen(snapshot, numbers, image, bar)
-      : null;
+  const gameplayMods = (time, bottom) => {
+    let right = skin.lazerMods ? 1920 - lazerHudMargin * lazerScreenUnit : 1900;
+    const y = skin.lazerMods ? lazerModTop(bottom) : 164;
+    const height = skin.lazerMods ? 67.5 : 94;
+    const gap = skin.lazerMods
+      ? lazerModGap(time, model.map.first, model.effects.rate) * lazerScreenUnit
+      : 5;
+    const start = skin.lazerMods ? mods.length - 1 : 0;
+    const step = skin.lazerMods ? -1 : 1;
+    for (let i = start; i >= 0 && i < mods.length; i += step) {
+      const { sprite, width, opacity } = mods[i];
+      image(sprite, right - width, y, width, height, opacity);
+      right -= width + gap;
+    }
+  };
+  let result;
+  if (settings.resultFrames ?? settings.totalFrames > settings.gameplayFrames) {
+    if (model.scoringMode === "lazer") {
+      const height = settings.height || 1080;
+      const canvas = texture(Math.round((height * 16) / 9), height, () => {});
+      const score = snapshot.result.score || replayScore(model.replay, "lazer");
+      const paint = createLazerResults(
+        canvas,
+        model,
+        score,
+        skin,
+        height / 1080,
+      );
+      result = (time) => {
+        if (paint(time)) surface.releaseTexture?.(canvas);
+        image(canvas, 0, 0, 1920, 1080);
+      };
+    } else result = resultScreen(snapshot, numbers, image, bar);
+  }
   const { stage } = renderer;
   const lifeX = stage.end / scale + 2;
   const upsideDown = stage.upsideDown;
@@ -276,13 +330,19 @@ export function createVideoOverlay(renderer, snapshot, settings) {
 
   return {
     gameplay(time, state) {
+      if (renderer.lazerHud) {
+        renderer.lazerHud(renderer, time, state);
+        if (!skin.lazerHud?.some(({ kind }) => kind === "mods"))
+          gameplayMods(time, renderer.lazerHud.topRightBottom);
+        return;
+      }
       const live = model.effects.numbersAt(time);
       const score = numbers(String(live.score).padStart(8, "0"), {
         fixed: true,
         overlap: profile === "lazer" ? 0 : undefined,
       });
       numbersAt(score, 1909 - score.width * 1.25, 0, 1.25);
-      const acc = numbers(`${(live.accuracy * 100).toFixed(2)}%`);
+      const acc = numbers(formatAccuracy(live.accuracy, model.scoringMode));
       const accX = 1909 - Math.max(125, acc.width * 0.78);
       const rowY = Math.max(62, score.height * 1.25);
       const rowHeight = Math.max(46, acc.height * 0.78);
@@ -329,9 +389,7 @@ export function createVideoOverlay(renderer, snapshot, settings) {
         rings.set(progress, ring);
       }
       image(ring, accX - 29 - 53, rowY + (rowHeight - 60) / 2, 60, 60);
-      mods.forEach(({ sprite, opacity }, index) =>
-        image(sprite, 1806 - index * 99, 164, 94, 94, opacity),
-      );
+      gameplayMods(time, (rowY + rowHeight) / lazerScreenUnit);
 
       if (lifeBackground) life(lifeBackground, lifeX, 1);
       else bar(lifeX, upsideDown ? 0 : 405, 35, 675, "#222d42");
@@ -358,9 +416,9 @@ export function createVideoOverlay(renderer, snapshot, settings) {
         (x) => image(arrow, x + 639, 1030, 30, 14),
       );
     },
-    results(black = 0) {
+    results(black = 0, elapsed = 0) {
       surface.begin();
-      result();
+      result(elapsed);
       if (black > 0) bar(0, 0, 1920, 1080, "#000", black);
       surface.end();
     },

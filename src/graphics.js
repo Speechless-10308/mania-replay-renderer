@@ -290,6 +290,19 @@ export function texture(width, height, paint) {
   return canvas;
 }
 
+export function roundedRect(ctx, x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  const right = x + width;
+  const bottom = y + height;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(right, y, right, bottom, r);
+  ctx.arcTo(right, bottom, x, bottom, r);
+  ctx.arcTo(x, bottom, x, y, r);
+  ctx.arcTo(x, y, right, y, r);
+  ctx.closePath();
+}
+
 function paintTint(ctx, image, tint) {
   ctx.clearRect(0, 0, image.width, image.height);
   ctx.drawImage(image, 0, 0);

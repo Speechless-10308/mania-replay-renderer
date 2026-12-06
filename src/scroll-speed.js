@@ -23,3 +23,11 @@ export function stableScrollSpeed(replay, baseBeat, rate) {
     scalePerStep: effectivePerStep * unitsPerEffectiveSpeed,
   };
 }
+
+export function lazerScrollSpeed(rate) {
+  const value = 8;
+  // DrawableManiaRuleset: 11485 ms at scroll speed 1, normalized for
+  // a 402-unit judgement line and the replay's original track rate.
+  const scalePerStep = 402 / (11485 * rate);
+  return { value, recordedScale: value * scalePerStep, scalePerStep };
+}

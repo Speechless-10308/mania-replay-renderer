@@ -1,4 +1,4 @@
-import { errorText, language, LocalizedError, t } from "./i18n.js";
+import { errorText, LocalizedError, t } from "./i18n.js";
 import "./style.css";
 import "./stable.css";
 import { onLanguageChange, setupLanguage } from "./locale-controls.js";
@@ -14,7 +14,7 @@ import { createDiagnostics } from "./diagnostics.js";
 import { setupVideoExport } from "./export-dialog.js";
 import { setupPreviewControls } from "./preview-controls.js";
 import { ReplayRenderer, HIT_COLOR, HIT_LABEL, WIDTH } from "./renderer.js";
-import { accuracy, FLASHLIGHT, grade, NIGHTCORE, SCORE_V2 } from "./format.js";
+import { FLASHLIGHT } from "./format.js";
 import { acquireBeatmap, loadReplay } from "./load.js";
 import {
   MAX_BEATMAP_PACKAGE,
@@ -24,6 +24,23 @@ import {
 import { prepareBeatmapAudio } from "./audio.js";
 import { simulate, trackRate } from "./judgement.js";
 import { stableHitWindows } from "./stable-judgement.js";
+import { lazerHitWindows } from "./lazer-judgement.js";
+import {
+  adjustPitch,
+  lazerBeatmap,
+  rateMod,
+  replayMods,
+  unsupportedLazerMods,
+} from "./lazer-mods.js";
+import { formatAccuracy, replayScore } from "./replay-score.js";
+import { loadLazerAvatar, readLazerAvatar } from "./lazer-hud-assets.js";
+import { createLazerResults } from "./lazer-results.js";
+import {
+  lazerModContractedGap,
+  lazerModGap,
+  lazerModTop,
+  lazerScreenUnit,
+} from "./lazer-mod-flow.js";
 import { prepareReplayEffects } from "./replay-effects.js";
 import { prepareReplaySounds } from "./replay-sounds.js";
 import { ReplaySoundPlayer } from "./sound-player.js";
@@ -59,11 +76,26 @@ const siteDocs = byId("site-docs");
 const importDialog = byId("import-dialog");
 const exportDialog = byId("export-dialog");
 const mapRecovery = byId("map-recovery");
-const preview = setupPreviewControls(app);
+const preview = setupPreviewControls(app, {
+  overSkinProgress: (event) => skinProgressAt(event, true),
+});
 const rememberSkin = byId("remember-skin");
 const skinProfile = byId("skin-profile");
+const skinProfileOption = byId("skin-profile-option");
+const scoringMode = byId("scoring-mode");
+const scoringCompatibility = byId("scoring-compatibility");
+let scoringRevision = 0;
+const modeFor = (replay) =>
+  scoringMode.value === "auto" ? replay.client || "stable" : scoringMode.value;
+const digitProfile = (candidate = skin) =>
+  candidate.format === "lazer" ||
+  (selectedCustomSkin && skinProfile.value === "lazer")
+    ? "lazer"
+    : "stable";
 const scrollDirection = byId("scroll-direction");
 const exportButton = byId("open-export");
+const avatarButton = byId("lazer-avatar");
+const avatarInput = byId("lazer-avatar-file");
 const controls = {
   play: byId("play"),
   progress: byId("progress"),
@@ -132,6 +164,13 @@ let backSprite;
 let healthSprite = null;
 let resultDetails = null;
 let resultMap = null;
+let lazerResultScore = null;
+let lazerResultStart = null;
+let paintLazerResult = null;
+const lazerResult = byId("lazer-result");
+const gameplayModDisplay = byId("hud-mod");
+const gameplayScoreboard = controls.hud.querySelector(".hud-scoreboard");
+let lastModBounds;
 let computedResults = false;
 let statusMessage = "";
 let previewNoticeTimer;
@@ -282,9 +321,16 @@ function showResults(show, duringTransition = false) {
   );
   controls.welcome.hidden = theatre;
   controls.results.hidden = !show;
+  if (show) {
+    if (changed) refreshLazerResult();
+  } else {
+    paintLazerResult = null;
+    lazerResultStart = null;
+  }
   if (!show) hideRankingCursor();
   controls.hud.hidden = show || !model;
-  byId("stable-social").hidden = !show;
+  byId("stable-social").hidden =
+    !show || controls.results.dataset.lazerResult === "true";
   updateResultsButton();
   updatePlayButton();
 }
@@ -321,7 +367,11 @@ function drawHealthGraph(life) {
 function populateResults(replay, map, background) {
   resultDetails = replay;
   resultMap = map;
-  computedResults = Boolean(model && model.simulation.failureTime === null);
+  computedResults = Boolean(
+    model &&
+    ((replay.client !== "lazer" && model.simulation.failureTime === null) ||
+      (replay.client === "lazer" && model.scoringMode === "stable")),
+  );
   byId("result-art").style.backgroundImage = background
     ? `url("${background}")`
     : "";
@@ -336,9 +386,9 @@ function updateResultText() {
   const replay = resultDetails;
   const map = resultMap;
   byId("result-title").textContent =
-    model || map.metadata.Title ? titleFor(map) : t("谱面待导入");
+    model || map.metadata.Title ? titleFor(map) : "Beatmap not loaded";
   const date = Number.isFinite(replay.date.valueOf())
-    ? new Intl.DateTimeFormat(language, {
+    ? new Intl.DateTimeFormat("en-GB", {
         year: "numeric",
         month: "2-digit",
         day: "2-digit",
@@ -348,35 +398,57 @@ function updateResultText() {
       }).format(replay.date)
     : "";
   byId("result-creator").textContent = map.metadata.Creator
-    ? t("谱师：{creator}", { creator: map.metadata.Creator })
+    ? `Beatmap by ${map.metadata.Creator}`
     : "";
-  byId("result-byline").textContent = t(
-    date ? "玩家：{player}　时间：{date}" : "玩家：{player}",
-    {
-      player: replay.player,
-      date,
-    },
-  );
+  byId("result-byline").textContent =
+    `Played by ${replay.player}${date ? ` on ${date}` : ""}`;
 }
 
 function updateResultLabel() {
   if (!resultDetails) return;
   controls.results.setAttribute(
     "aria-label",
-    t(model && computedResults ? "回放结算 · 引擎重算" : "回放结算 · 回放记录"),
+    model && computedResults
+      ? "Replay results · Recalculated"
+      : "Replay results · Recorded",
   );
+}
+
+function refreshLazerResult(restart = true) {
+  const native = model?.scoringMode === "lazer" && lazerResultScore !== null;
+  controls.results.dataset.lazerResult = String(native);
+  lazerResult.hidden = !native;
+  byId("stable-social").hidden = !showingResults || native;
+  if (!native || !showingResults) {
+    paintLazerResult = null;
+    return;
+  }
+  if (restart || lazerResultStart === null)
+    lazerResultStart = performance.now();
+  const { score, rank, accuracy, combo } = lazerResultScore;
+  lazerResult.setAttribute(
+    "aria-label",
+    `${resultDetails.player}. Grade ${rank}. Score ${score.toLocaleString("en-US")}. Accuracy ${formatAccuracy(accuracy, "lazer")}. Max combo ${combo}.`,
+  );
+  paintLazerResult = createLazerResults(
+    lazerResult,
+    model,
+    lazerResultScore,
+    skinDisplay,
+  );
+  paintLazerResult(performance.now() - lazerResultStart);
 }
 
 function updateResultNumbers() {
   if (!resultDetails) return;
   const replay = resultDetails;
+  const mode = model?.scoringMode || replay.client || "stable";
   const simulation = model && computedResults ? model.simulation : null;
-  const counts = simulation ? simulation.counts : replay.counts;
-  const v2 = Boolean(replay.mods & SCORE_V2);
-  const score = simulation ? simulation.at(Infinity).score : replay.score;
-  const combo = simulation ? simulation.maxCombo : replay.combo;
-  const ranking = grade({ counts, mods: replay.mods });
-  const profile = skinProfile.value;
+  const result = replayScore(replay, mode, simulation);
+  const { counts, score, combo, rank: ranking, accuracy } = result;
+  lazerResultScore = mode === "lazer" ? result : null;
+  refreshLazerResult(false);
+  const profile = digitProfile();
   skinBadge(
     byId("result-grade"),
     ranking,
@@ -391,7 +463,7 @@ function updateResultNumbers() {
   );
   skinRankingNumber(
     byId("result-accuracy"),
-    `${(accuracy(counts, v2) * 100).toFixed(2)}%`,
+    formatAccuracy(accuracy, mode),
     skinDisplay,
     rankingAccuracy,
     profile,
@@ -404,6 +476,9 @@ function updateResultNumbers() {
     profile,
   );
   byId("result-recorded").setAttribute("aria-pressed", String(!simulation));
+  byId("result-recorded").disabled = Boolean(
+    model && mode === "stable" && replay.client === "lazer",
+  );
   byId("result-recomputed").setAttribute(
     "aria-pressed",
     String(Boolean(simulation)),
@@ -449,10 +524,23 @@ function paint(
   soundPlayer.update(clock, time);
   const state = model.simulation.at(time);
   const live = model.effects.numbersAt(time);
-  const profile = skinProfile.value;
+  const profile = digitProfile();
   const bottomAnimation = renderer.bottomAnimation;
   const pending = bottomAnimation?.prepare(time, clock.playing);
-  renderer.render(time, state, null, fall);
+  renderer.render(
+    time,
+    state,
+    renderer.lazerHud
+      ? (time, state) =>
+          renderer.lazerHud(
+            renderer,
+            time,
+            state,
+            frameTime ?? performance.now(),
+          )
+      : null,
+    fall,
+  );
   if (pending && !clock.playing && fall === null)
     void pending.then((sprite) => {
       if (
@@ -463,7 +551,13 @@ function paint(
         transitionStart === null &&
         Math.min(clock.end, clock.time()) === time
       )
-        renderer.render(time, state);
+        renderer.render(
+          time,
+          state,
+          renderer.lazerHud
+            ? () => renderer.lazerHud(renderer, time, state, performance.now())
+            : null,
+        );
     });
   skinNumber(controls.score, String(live.score).padStart(8, "0"), skinDisplay, {
     fixed: true,
@@ -472,10 +566,32 @@ function paint(
   });
   skinNumber(
     controls.accuracy,
-    `${(live.accuracy * 100).toFixed(2)}%`,
+    formatAccuracy(live.accuracy, model.scoringMode),
     skinDisplay,
     { profile },
   );
+  if (skinDisplay.lazerMods && !gameplayModDisplay.hidden) {
+    const bottom = renderer.lazerHud
+      ? renderer.lazerHud.topRightBottom
+      : gameplayScoreboard.offsetHeight / lazerScreenUnit;
+    const gap = lazerModGap(time, model.map.first, model.effects.rate);
+    const top = lazerModTop(bottom);
+    const bounds = `${top}/${gap}`;
+    if (bounds !== lastModBounds) {
+      gameplayModDisplay.style.setProperty("--lazer-mod-top", `${top}px`);
+      gameplayModDisplay.style.setProperty(
+        "--lazer-mod-gap",
+        `${gap * lazerScreenUnit}px`,
+      );
+      gameplayModDisplay.dataset.settled = "false";
+      lastModBounds = bounds;
+      if (gap === lazerModContractedGap)
+        requestAnimationFrame(() => {
+          if (lastModBounds === bounds)
+            gameplayModDisplay.dataset.settled = "true";
+        });
+    }
+  }
   const health =
     Math.round(Math.max(0, Math.min(1, state.health)) * 2048) / 2048;
   if (skinDisplay.health.length) {
@@ -595,8 +711,10 @@ function animationLoop(now) {
       transitionLayer.style.opacity = 0;
       transitionLayer.hidden = false;
     } else paint(now, time);
-  }
-  if (showingResults && backAnimation) {
+  } else if (renderer.lazerHud?.progressAnimating(now)) paint(now);
+  if (showingResults && paintLazerResult)
+    paintLazerResult(now - lazerResultStart);
+  if (showingResults && backAnimation && !paintLazerResult) {
     if (backAnimationStart === null) {
       backAnimationStart = now;
       backFrameTime = 0;
@@ -616,8 +734,10 @@ function resetPlayer() {
   soundPlayer.set(null);
   model = null;
   skinDisplay = null;
+  avatarButton.hidden = true;
   resultDetails = null;
   resultMap = null;
+  lazerResultScore = null;
   renderer.set(null, null);
   clock.load("", 0, 0, 1);
   assetUrls.forEach((url) => URL.revokeObjectURL(url));
@@ -646,10 +766,42 @@ function resetPlayer() {
 
 function applySkin(assets, overlay, sounds) {
   skinDisplay = overlay;
+  stage.style.touchAction = overlay.lazerHud?.some(
+    ({ kind, legacy }) => kind === "progress" && !legacy,
+  )
+    ? "none"
+    : "";
+  avatarButton.hidden =
+    model.scoringMode !== "lazer" &&
+    !overlay.lazerHud?.some(({ kind }) => kind === "avatar");
+  const replay = model.replay;
+  if (!avatarButton.hidden) {
+    overlay.avatar = replay.localAvatar || replay.onlineAvatar;
+    if (!overlay.avatar && !replay.avatarRequest) {
+      replay.avatarRequest = loadLazerAvatar(replay.lazer?.user_id).then(
+        (image) => {
+          replay.onlineAvatar = image;
+          if (
+            image &&
+            model?.replay === replay &&
+            skinDisplay &&
+            !replay.localAvatar
+          ) {
+            skinDisplay.avatar = image;
+            refreshLazerResult(false);
+            paint();
+          }
+        },
+      );
+    }
+  }
   model.assets = assets;
   model.sounds = sounds;
   soundPlayer.set(sounds);
-  renderer.set(model, assets);
+  renderer.set(model, assets, overlay);
+  controls.hud.dataset.lazerLayout = String(Boolean(renderer.lazerHud));
+  controls.hud.dataset.lazerMods = String(overlay.lazerMods);
+  controls.results.dataset.lazerMods = String(overlay.lazerMods);
   controls.hud.style.setProperty(
     "--stage-end",
     `${(assets.stage.end / WIDTH) * 1920 + 2}px`,
@@ -679,7 +831,6 @@ function applySkin(assets, overlay, sounds) {
     : null;
   backAnimationStart = null;
   rankingBack.classList.toggle("skinned-back", Boolean(customBack));
-  rankingBack.setAttribute("aria-label", t("返回"));
   rankingBack.style.setProperty("--back-width", customBack?.width || 0);
   rankingBack.style.setProperty("--back-height", customBack?.height || 0);
   paintRankingBack(customBack || overlay.art.get("menu-back"));
@@ -693,19 +844,24 @@ function applySkin(assets, overlay, sounds) {
     skinBadge(element, "", sprite);
     element.style.width = sprite ? `${sprite.width * 1.40625}px` : "";
   }
-  const hud = byId("hud-mod");
+  const hud = gameplayModDisplay;
+  hud.hidden = Boolean(overlay.lazerHud?.some(({ kind }) => kind === "mods"));
   for (const target of [hud, byId("result-mod")]) {
     target.textContent = "";
-    for (const [label, sprite] of overlay.modSprites) {
+    for (const [index, [label, sprite]] of overlay.modSprites.entries()) {
       const option =
         target === hud &&
         (label === "FL"
           ? "fullFlashlightView"
-          : ["DT", "NC", "HT"].includes(label)
+          : ["DT", "NC", "HT", "DC"].includes(label)
             ? "originalSpeed"
             : null);
       const badge = document.createElement(option ? "button" : "span");
       skinBadge(badge, label, sprite);
+      if (overlay.lazerMods && sprite) {
+        badge.style.width = `${(67.5 * sprite.width) / sprite.height}px`;
+        badge.style.zIndex = overlay.modSprites.length - index;
+      }
       if (option) {
         badge.type = "button";
         badge.dataset.modOption = option;
@@ -770,24 +926,15 @@ function hideRankingCursor() {
 
 async function installModel(task, archive, source) {
   const { replay } = task;
-  const { map } = archive;
   const playableAudio = await prepareBeatmapAudio(
     archive.audio,
-    map.audio || "",
+    archive.map.audio || "",
   );
   await rememberedSkin;
   if (current !== task || task.signal.aborted) return;
-  const simulation = simulate(map, replay);
-  const rate = trackRate(replay.mods);
-  const effects = prepareReplayEffects(simulation, rate, replay.seed);
-  const hitWindows = stableHitWindows(map.od, replay.mods);
   const nextModel = {
-    map,
     replay,
-    simulation,
-    effects,
-    hitWindows,
-    hitErrorArrowAt: prepareHitErrorArrow(simulation.hits, hitWindows[4], rate),
+    originalMap: archive.map,
     audio: playableAudio,
     soundFiles: archive.sounds,
   };
@@ -795,15 +942,19 @@ async function installModel(task, archive, source) {
   let overlay;
   let sounds;
   let revision;
+  let mode;
   do {
     revision = skinRevision;
+    mode = modeFor(replay);
+    Object.assign(nextModel, evaluateReplay(nextModel, mode));
     [assets, overlay, sounds] = await Promise.all([
-      renderer.prepare(skin, map.keys),
-      loadSkinDisplay(skin, replay.mods),
+      renderer.prepare(skin, nextModel.map.keys, digitProfile()),
+      loadSkinDisplay(skin, replay.mods, nextModel.mods, digitProfile(), mode),
       prepareReplaySounds(nextModel, skin, diagnostics.log),
     ]);
     if (current !== task || task.signal.aborted) return;
-  } while (revision !== skinRevision);
+  } while (revision !== skinRevision || mode !== modeFor(replay));
+  const { map, simulation } = nextModel;
   if (model) resetPlayer();
   diagnostics.log(
     "info",
@@ -817,6 +968,7 @@ async function installModel(task, archive, source) {
     ].join(" · "),
   );
   model = nextModel;
+  updateScoringCompatibility();
   renderer.scrollSpeed = null;
   renderer.fullFlashlightView = controls.fullFlashlightView.checked = false;
   controls.originalSpeed.checked = false;
@@ -840,7 +992,7 @@ async function installModel(task, archive, source) {
       t("回放失败"),
       `${end} ms · ${t("输入结束于 {time} ms", { time: replay.endTime })}`,
     );
-  clock.load(song, begin, end, previewRate(), !(replay.mods & NIGHTCORE));
+  clock.load(song, begin, end, previewRate(), !model.adjustPitch);
   updatePreviewAudioStatus();
   controls.progress.min = String(begin);
   controls.progress.max = String(end);
@@ -865,6 +1017,110 @@ async function installModel(task, archive, source) {
     ),
   );
   showResults(false);
+  paint();
+}
+
+function evaluateReplay({ originalMap, replay }, mode) {
+  const mods = replayMods(replay, mode);
+  const map =
+    mode === "lazer"
+      ? lazerBeatmap(originalMap, mods)
+      : replay.client === "lazer"
+        ? lazerBeatmap(
+            originalMap,
+            mods.filter(({ acronym }) => acronym !== "MR"),
+          )
+        : originalMap;
+  const simulation = simulate(map, replay, mode);
+  const rate =
+    replay.client === "lazer" ? rateMod(mods) : trackRate(replay.mods);
+  const effects = prepareReplayEffects(simulation, rate, replay.seed);
+  const hitWindows =
+    mode === "lazer"
+      ? lazerHitWindows(map.od, mods)
+      : stableHitWindows(map.od, replay.mods);
+  return {
+    map,
+    simulation,
+    effects,
+    hitWindows,
+    mods,
+    scoringMode: mode,
+    adjustPitch: adjustPitch(mods),
+    hitErrorArrowAt: prepareHitErrorArrow(simulation.hits, hitWindows[4], rate),
+    lazerHitErrorArrowAt: prepareHitErrorArrow(
+      simulation.hits,
+      hitWindows[4],
+      rate,
+      true,
+    ),
+  };
+}
+
+function updateScoringCompatibility() {
+  const unsupported =
+    model.replay.client === "lazer" ? unsupportedLazerMods(model.mods) : [];
+  const details = [];
+  if (model.scoringMode === "stable" && model.replay.client === "lazer")
+    details.push(t("使用 stable 规则重算 lazer 输入。"));
+  if (unsupported.length)
+    details.push(
+      t("部分模组尚未完整模拟：{mods}", {
+        mods: unsupported.map(({ acronym }) => acronym).join(", "),
+      }),
+    );
+  scoringCompatibility.textContent = details.join(" ");
+  scoringCompatibility.hidden = !details.length;
+}
+
+async function switchScoringMode() {
+  const previous = model;
+  if (!previous || previous.scoringMode === modeFor(previous.replay)) {
+    scoringRevision++;
+    return;
+  }
+  const revision = ++scoringRevision;
+  const next = {
+    ...previous,
+    ...evaluateReplay(previous, modeFor(previous.replay)),
+  };
+  let overlay;
+  let sounds;
+  let skinAtStart;
+  do {
+    skinAtStart = skinRevision;
+    [overlay, sounds] = await Promise.all([
+      loadSkinDisplay(
+        skin,
+        next.replay.mods,
+        next.mods,
+        digitProfile(),
+        next.scoringMode,
+      ),
+      prepareReplaySounds(next, skin, diagnostics.log),
+    ]);
+    if (revision !== scoringRevision || model !== previous) return;
+  } while (skinAtStart !== skinRevision);
+  const time = clock.time();
+  const playing = clock.playing;
+  const results = showingResults;
+  const url = clock.url;
+  const assets = renderer.assets;
+  model = next;
+  applySkin(assets, overlay, sounds);
+  syncScrollControls(renderer.scrollSpeed ?? renderer.scrollSettings.value);
+  const begin = next.map.first - 2200;
+  const end =
+    next.simulation.failureTime ??
+    Math.max(next.map.last + 1250, next.replay.endTime);
+  clock.load(url, begin, end, previewRate(), !next.adjustPitch);
+  clock.seek(Math.max(begin, Math.min(time, end)));
+  controls.progress.min = String(begin);
+  controls.progress.max = String(end);
+  if (playing) clock.play();
+  populateResults(next.replay, next.map, model.background?.src);
+  showResults(results);
+  updateScoringCompatibility();
   paint();
 }
 
@@ -960,8 +1216,14 @@ async function setSkin(next, custom) {
   const activeModel = model;
   if (activeModel) {
     const [assets, overlay, sounds] = await Promise.all([
-      renderer.prepare(next, model.map.keys),
-      loadSkinDisplay(next, activeModel.replay.mods),
+      renderer.prepare(next, model.map.keys, digitProfile(next)),
+      loadSkinDisplay(
+        next,
+        activeModel.replay.mods,
+        activeModel.mods,
+        digitProfile(next),
+        activeModel.scoringMode,
+      ),
       prepareReplaySounds(activeModel, next, diagnostics.log),
     ]);
     if (revision !== skinRevision || model !== activeModel) return;
@@ -972,6 +1234,7 @@ async function setSkin(next, custom) {
 }
 
 function updateSkinControls() {
+  skinProfileOption.hidden = !selectedCustomSkin || skin.format !== "stable";
   const name = selectedCustomSkin ? skin.name : t("内置皮肤");
   const saveError = skinSaveFailed ? t("浏览器无法保存皮肤") : "";
   const status = skinSaved ? t("已保存在此浏览器") : saveError;
@@ -983,7 +1246,19 @@ function updateSkinControls() {
   byId("home-skin-picker").textContent = t(
     selectedCustomSkin ? "更换皮肤" : "导入皮肤",
   );
-  byId("skin-storage-status").textContent = saveError;
+  const unsupported = skin.lazer?.unsupported || [];
+  byId("skin-storage-status").textContent = [
+    saveError,
+    ...(unsupported.length
+      ? [
+          t("此皮肤含暂未支持的组件：{components}", {
+            components: unsupported.join(", "),
+          }),
+        ]
+      : []),
+  ]
+    .filter(Boolean)
+    .join(" ");
   byId("reset-skin").hidden = !selectedCustomSkin;
 }
 
@@ -1175,6 +1450,39 @@ app.addEventListener("drop", (event) => {
 });
 
 controls.play.addEventListener("click", togglePlay);
+avatarButton.addEventListener("click", () => avatarInput.click());
+avatarInput.addEventListener("change", async () => {
+  const file = avatarInput.files?.[0];
+  avatarInput.value = "";
+  const replay = model?.replay;
+  if (!file || !replay) return;
+  const selection = Symbol();
+  replay.avatarSelection = selection;
+  const image =
+    ["image/png", "image/jpeg", "image/webp"].includes(file.type) &&
+    file.size <= 8 * 1024 * 1024 &&
+    (await readLazerAvatar(file));
+  if (
+    model?.replay !== replay ||
+    !skinDisplay ||
+    replay.avatarSelection !== selection
+  )
+    return;
+  if (!image || Math.max(image.width, image.height) > 4096) {
+    setStatus(
+      () =>
+        t(
+          "请选择不超过 8 MiB、边长不超过 4096 像素的 PNG、JPEG 或 WebP 图片。",
+        ),
+      true,
+    );
+    return;
+  }
+  replay.localAvatar = image;
+  skinDisplay.avatar = image;
+  refreshLazerResult(false);
+  paint();
+});
 exportButton.addEventListener("click", () => {
   if (!model || !skinDisplay) return;
   clock.pause();
@@ -1185,8 +1493,8 @@ exportButton.addEventListener("click", () => {
     model,
     musicVolume,
     soundVolume: soundPlayer.volume,
-    skin: skinDisplay,
-    profile: skinProfile.value,
+    skin: { ...skinDisplay },
+    profile: digitProfile(),
     scrollSpeed: renderer.scrollSpeed,
     scrollDirection: renderer.scrollDirection,
     fullFlashlightView: renderer.fullFlashlightView,
@@ -1202,6 +1510,11 @@ exportButton.addEventListener("click", () => {
       creator: byId("result-creator").textContent,
       byline: byId("result-byline").textContent,
       graph: byId("result-graph"),
+      score: replayScore(
+        model.replay,
+        model.scoringMode,
+        computedResults ? model.simulation : null,
+      ),
     },
   });
 });
@@ -1228,8 +1541,8 @@ controls.fullFlashlightView.addEventListener("change", () => {
 });
 skinProfile.addEventListener("change", () => {
   diagnostics.log("info", t("皮肤兼容"), skinProfile.value);
-  updateResultNumbers();
-  paint();
+  if (selectedCustomSkin && skin.format === "stable")
+    void setSkin(skin, true).catch((error) => setStatus(error, true));
 });
 audio.addEventListener("error", () => {
   if (audio.error)
@@ -1251,6 +1564,7 @@ controls.resultsButton.addEventListener("click", () => {
   paint();
 });
 controls.results.addEventListener("pointermove", (event) => {
+  if (controls.results.dataset.lazerResult === "true") return;
   if (event.pointerType !== "mouse" || !skinDisplay || !skinDisplay.cursor)
     return;
   const rect = display.getBoundingClientRect();
@@ -1268,6 +1582,10 @@ byId("result-recorded").addEventListener("click", () => {
   computedResults = false;
   updateResultNumbers();
 });
+scoringMode.addEventListener(
+  "change",
+  () => void switchScoringMode().catch((error) => setStatus(error, true)),
+);
 byId("result-recomputed").addEventListener("click", () => {
   computedResults = true;
   updateResultNumbers();
@@ -1284,8 +1602,66 @@ byId("close-replay").addEventListener("click", () => {
 });
 byId("hide-controls").addEventListener("click", toggleClean);
 const viewport = document.querySelector(".viewport");
+let progressDrag = null;
+let suppressStageClick = false;
+function stagePoint(event) {
+  const { left, top, width, height } = stage.getBoundingClientRect();
+  return [
+    ((event.clientX - left) * WIDTH) / width,
+    ((event.clientY - top) * 480) / height,
+  ];
+}
+function skinProgressAt(event, throughBackdrop = false) {
+  if (
+    (event.target !== stage &&
+      !(
+        throughBackdrop &&
+        event.target.closest("#transport") &&
+        !event.target.closest("button, input, select, label")
+      )) ||
+    !model ||
+    showingResults ||
+    app.classList.contains("clean-frame")
+  )
+    return null;
+  return renderer.lazerHud?.progressAt(...stagePoint(event));
+}
+app.addEventListener("pointermove", (event) => {
+  if (event.pointerType !== "mouse" || !renderer.lazerHud) return;
+  const point = skinProgressAt(event, true) ? stagePoint(event) : undefined;
+  renderer.lazerHud.setProgressHover(point, performance.now());
+});
+app.addEventListener("pointerleave", () =>
+  renderer.lazerHud?.setProgressHover(undefined, performance.now()),
+);
+stage.addEventListener("pointerdown", (event) => {
+  suppressStageClick = false;
+  if (event.button !== 0) return;
+  const timeAt = skinProgressAt(event);
+  if (!timeAt) return;
+  progressDrag = { pointer: event.pointerId, timeAt };
+  suppressStageClick = true;
+  stage.setPointerCapture(event.pointerId);
+  clock.seek(timeAt(...stagePoint(event)));
+  paint();
+});
+stage.addEventListener("pointermove", (event) => {
+  if (progressDrag?.pointer !== event.pointerId) {
+    stage.style.cursor = skinProgressAt(event) ? "pointer" : "";
+    return;
+  }
+  clock.seek(progressDrag.timeAt(...stagePoint(event)));
+  paint();
+});
+stage.addEventListener("lostpointercapture", (event) => {
+  if (progressDrag?.pointer === event.pointerId) progressDrag = null;
+});
 viewport.addEventListener("click", (event) => {
   if (event.target !== stage && event.target !== viewport) return;
+  if (suppressStageClick) {
+    suppressStageClick = false;
+    return;
+  }
   if (app.classList.contains("clean-frame")) toggleClean();
   else if (!preview.closePanel()) togglePlay();
 });
@@ -1380,7 +1756,7 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (model && showingResults && event.code === "KeyR" && !event.repeat) {
-    computedResults = !computedResults;
+    if (!byId("result-recorded").disabled) computedResults = !computedResults;
     updateResultNumbers();
     return;
   }
@@ -1517,13 +1893,13 @@ onLanguageChange(() => {
   updatePlayButton();
   updateResultsButton();
   updateFullscreenButton();
-  updateResultText();
-  updateResultLabel();
   updateSkinControls();
   updateImportText();
   updatePreviewAudioStatus();
-  rankingBack.setAttribute("aria-label", t("返回"));
-  if (model) syncModControls();
+  if (model) {
+    syncModControls();
+    updateScoringCompatibility();
+  }
 });
 void loadDefaultAssets();
 setupSiteDocs(siteDocs);

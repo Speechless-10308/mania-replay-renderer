@@ -6,9 +6,15 @@ import {
   JUDGEMENTS,
 } from "./format.js";
 import { rankingNumberOptions, rankingNumberOrigin } from "./ranking-layout.js";
+import {
+  loadLazerHudAssets,
+  loadLazerResultAssets,
+} from "./lazer-hud-assets.js";
+import { lazerModIcon, orderLazerMods } from "./lazer-mod-icons.js";
+import { legacyHud, ppGlyph } from "./lazer-skin.js";
 
 const characters = "0123456789.%×";
-const glyphName = { ".": "dot", "%": "percent", "×": "x" };
+const glyphName = { ".": "dot", "%": "percent", "×": "x", [ppGlyph]: "pp" };
 const stableFontAtlasSize = 512;
 const previous = new WeakMap();
 const artNames = [
@@ -35,55 +41,123 @@ const modNames = {
   FI: "fadein",
   RD: "random",
   "Score V2": "scorev2",
+  SV2: "scorev2",
   MR: "mirror",
 };
 
-export async function loadSkinDisplay(skin, mods) {
+export async function loadSkinDisplay(
+  skin,
+  mods,
+  replayMods,
+  profile = skin.format,
+  scoringMode = profile,
+) {
+  skin = skin.lazerAssetView(profile);
+  const lazerMods = profile === "lazer" || scoringMode === "lazer";
+  const lazerHud =
+    skin.lazer?.hud || (profile === "lazer" ? legacyHud() : null);
+  const hudSprites = new Map(
+    await Promise.all(
+      (lazerHud || [])
+        .filter(
+          ({ kind, Settings }) =>
+            kind === "sprite" && typeof Settings?.sprite_name === "string",
+        )
+        .map(async ({ Settings }) => [
+          Settings.sprite_name,
+          await skin.load(Settings.sprite_name),
+        ]),
+    ),
+  );
   const prefix = skin.config.fonts.get("scoreprefix") || "score";
   const overlap = Number(skin.config.fonts.get("scoreoverlap")) || 0;
   const animationRate = Number(skin.config.general.get("animationframerate"));
   const backFrames = skin.fallback ? skin.ownAnimationSources("menu-back") : [];
   const grades = ["SS", "SSH", "S", "SH", "A", "B", "C", "D"];
-  const labels = mods
-    ? displayMods(mods)
-        .split(" · ")
-        .filter((label) => label in modNames)
-    : [];
-  const [digits, badges, art, modSprites, health, results, cursor, customBack] =
-    await Promise.all([
-      Promise.all(
-        Array.from(characters, async (char) => [
+  const modsForDisplay = replayMods
+    ? replayMods
+    : mods
+      ? displayMods(mods)
+          .split(" · ")
+          .filter((label) => label in modNames)
+          .map((acronym) => ({ acronym }))
+      : [];
+  const shownMods = lazerMods ? orderLazerMods(modsForDisplay) : modsForDisplay;
+  const [
+    digits,
+    badges,
+    art,
+    modSprites,
+    health,
+    results,
+    cursor,
+    customBack,
+    hudAssets,
+    resultAssets,
+  ] = await Promise.all([
+    Promise.all(
+      Array.from(
+        lazerHud?.some(({ type }) => type === "LegacyPerformancePointsCounter")
+          ? characters + ppGlyph
+          : characters,
+        async (char) => [
           char,
           await skin.load(`${prefix}-${glyphName[char] || char}`),
-        ]),
+        ],
       ),
-      Promise.all(
-        grades.map(async (grade) => [
-          grade,
-          await skin.load(`ranking-${grade.replace(/^SS/, "X")}`),
-        ]),
-      ),
-      Promise.all(artNames.map(async (name) => [name, await skin.load(name)])),
-      Promise.all(
-        labels.map(async (label) => [
-          label,
-          await skin.load(`selection-mod-${modNames[label]}`),
-        ]),
-      ),
-      skin.animation("scorebar-colour"),
-      Promise.all(
-        JUDGEMENTS.map(async (result) => [
-          result,
-          await skin.maniaRankingSprite(result),
-        ]),
-      ),
-      skin.menuCursor(),
-      skin.fallback
-        ? skin
-            .loadOwn("menu-back-0")
-            .then((frame) => frame || skin.loadOwn("menu-back"))
-        : null,
-    ]);
+    ),
+    Promise.all(
+      grades.map(async (grade) => [
+        grade,
+        await skin.load(`ranking-${grade.replace(/^SS/, "X")}`),
+      ]),
+    ),
+    Promise.all(artNames.map(async (name) => [name, await skin.load(name)])),
+    Promise.all(
+      shownMods.map(async ({ acronym: label, settings }) => [
+        label,
+        lazerMods
+          ? await lazerModIcon(label, settings)
+          : modNames[label]
+            ? await skin.load(`selection-mod-${modNames[label]}`)
+            : null,
+      ]),
+    ),
+    skin.animation("scorebar-colour"),
+    Promise.all(
+      JUDGEMENTS.map(async (result) => [
+        result,
+        await skin.maniaRankingSprite(result),
+      ]),
+    ),
+    skin.menuCursor(),
+    skin.fallback
+      ? skin
+          .loadOwn("menu-back-0")
+          .then((frame) => frame || skin.loadOwn("menu-back"))
+      : null,
+    loadLazerHudAssets(lazerHud),
+    scoringMode === "lazer" ? loadLazerResultAssets() : null,
+  ]);
+  let legacyHealth;
+  if (lazerHud?.some(({ kind, legacy }) => kind === "health" && legacy)) {
+    // LegacyHealthDisplay gets the complete bar from the provider of scorebar-bg.
+    for (let provider = skin; provider; provider = provider.fallback) {
+      const background = await provider.loadOwn("scorebar-bg");
+      if (!background) continue;
+      legacyHealth = [
+        background,
+        ...(await Promise.all([
+          provider.ownAnimation("scorebar-colour"),
+          provider.loadOwn("scorebar-marker"),
+          provider.loadOwn("scorebar-ki"),
+          provider.loadOwn("scorebar-kidanger"),
+          provider.loadOwn("scorebar-kidanger2"),
+        ])),
+      ];
+      break;
+    }
+  }
   const stableDigits = new Map(
     digits.map(([char, glyph]) => {
       const image = glyph && glyph.image;
@@ -102,6 +176,8 @@ export async function loadSkinDisplay(skin, mods) {
     badges: new Map(badges),
     art: new Map(art),
     modSprites,
+    lazerMods,
+    lazerLayout: profile === "lazer",
     health,
     healthFrameRate: Math.max(1, animationRate || 60),
     results: new Map(results),
@@ -118,6 +194,11 @@ export async function loadSkinDisplay(skin, mods) {
           }
         : null,
     overlap,
+    lazerHud,
+    hudSprites,
+    hudAssets,
+    resultAssets,
+    legacyHealth,
   };
 }
 

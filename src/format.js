@@ -22,6 +22,7 @@ export const MODS = [
 ];
 
 export const JUDGEMENTS = [320, 300, 200, 100, 50, 0];
+export const FIRST_LAZER_VERSION = 30000000;
 const decoder = new TextDecoder();
 
 class ReplayReader {
@@ -89,22 +90,17 @@ export function readReplay(input) {
   const low = reader.read("getUint32", 4);
   const high = reader.read("getUint32", 4);
   const date = new Date((high * 2 ** 32 + low) / 10000 - 62135596800000);
-  const compressed = reader.bytes(reader.read("getInt32", 4));
-  if (compressed.length < 13)
-    throw new LocalizedError("回放缺少 LZMA 输入数据。");
-  const outputLength = new DataView(
-    compressed.buffer,
-    compressed.byteOffset,
-    13,
-  );
-  const sizeLow = outputLength.getUint32(5, true);
-  const sizeHigh = outputLength.getUint32(9, true);
-  const unknownSize = sizeLow === 0xffffffff && sizeHigh === 0xffffffff;
-  if (!unknownSize && (sizeHigh || sizeLow > 64 * 1024 * 1024)) {
-    throw new LocalizedError("解压后的回放数据超过 64 MiB。");
+  const compressed = readCompressed(reader, 64 * 1024 * 1024);
+  if (!compressed) throw new LocalizedError("回放缺少 LZMA 输入数据。");
+  const client = version >= FIRST_LAZER_VERSION ? "lazer" : "stable";
+  let compressedScoreInfo = null;
+  if (version >= FIRST_LAZER_VERSION + 1) {
+    reader.bytes(8); // Legacy online score ID, before the lazer score payload.
+    compressedScoreInfo = readCompressed(reader, 1024 * 1024);
   }
   return {
     version,
+    client,
     hash,
     player,
     replayHash,
@@ -116,10 +112,33 @@ export function readReplay(input) {
     life,
     date,
     compressed,
+    compressedScoreInfo,
   };
 }
 
-export function parseFrames(source) {
+function readCompressed(reader, maxLength) {
+  const length = reader.read("getInt32", 4);
+  if (length <= 0) return null;
+  const compressed = reader.bytes(length);
+  if (compressed.length < 13)
+    throw new LocalizedError("回放缺少 LZMA 输入数据。");
+  const outputLength = new DataView(
+    compressed.buffer,
+    compressed.byteOffset,
+    13,
+  );
+  const sizeLow = outputLength.getUint32(5, true);
+  const sizeHigh = outputLength.getUint32(9, true);
+  const unknownSize = sizeLow === 0xffffffff && sizeHigh === 0xffffffff;
+  if (!unknownSize && (sizeHigh || sizeLow > maxLength)) {
+    throw new LocalizedError("解压后的回放数据超过 {limit} MiB。", {
+      limit: maxLength / (1024 * 1024),
+    });
+  }
+  return compressed;
+}
+
+export function parseFrames(source, client = "stable") {
   const frames = [];
   const judgementFrames = [];
   let time = 0;
@@ -135,9 +154,17 @@ export function parseFrames(source) {
       continue;
     }
     if (!Number.isFinite(elapsed)) continue;
-    time += elapsed;
-    const keys = Number(fields[1]);
-    if (keys === 256 && Number(fields[2]) === -500) continue;
+    const whole = Math.floor(elapsed);
+    time +=
+      client === "lazer" && elapsed - whole === 0.5
+        ? whole + (Math.abs(whole) % 2)
+        : client === "lazer"
+          ? Math.round(Math.fround(elapsed))
+          : elapsed;
+    const keys =
+      client === "lazer" ? Math.trunc(Number(fields[1])) : Number(fields[1]);
+    if (client === "stable" && keys === 256 && Number(fields[2]) === -500)
+      continue;
     if (Number.isInteger(keys) && keys >= 0)
       judgementFrames.push({ time, keys });
     if (
@@ -146,7 +173,7 @@ export function parseFrames(source) {
       (frames.length && time < frames[frames.length - 1].time)
     )
       continue;
-    if (effectiveScrollSpeed === undefined) {
+    if (client === "stable" && effectiveScrollSpeed === undefined) {
       const speed = Number(fields[2]);
       if (Number.isFinite(speed) && speed > 0) effectiveScrollSpeed = speed;
     }

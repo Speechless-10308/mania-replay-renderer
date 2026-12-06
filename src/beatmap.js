@@ -145,6 +145,8 @@ export function parseBeatmap(source) {
     audio: general.AudioFilename,
     metadata,
     od: Number(difficulty.OverallDifficulty || 5),
+    hp: Number(difficulty.HPDrainRate || 5),
+    ar: Number(difficulty.ApproachRate ?? difficulty.OverallDifficulty ?? 5),
     first: notes[0].time,
     last: notes.reduce((max, note) => Math.max(max, note.end), notes[0].end),
   };

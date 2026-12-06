@@ -8,11 +8,11 @@ const V1_BONUS_WEIGHTS = { 320: 32, 300: 32, 200: 16, 100: 8, 50: 4, 0: 0 };
 const LOG_BASE = Math.log(4);
 const MAX_LOG_WEIGHT = Math.log(400) / LOG_BASE;
 
-function comboWeight(combo) {
+export function comboWeight(combo) {
   return Math.min(MAX_LOG_WEIGHT, Math.max(0.5, Math.log(combo) / LOG_BASE));
 }
 
-function roundToEven(score) {
+export function roundToEven(score) {
   const lower = Math.floor(score);
   return score - lower === 0.5 ? lower + (lower % 2) : Math.round(score);
 }
