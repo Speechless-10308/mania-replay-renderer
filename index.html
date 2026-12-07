@@ -76,17 +76,34 @@
                 </form>
               </details>
             </section>
-            <div class="home-skin">
-              <span class="home-skin-label">皮肤</span>
-              <div class="home-skin-current">
-                <span id="home-skin-name">内置皮肤</span>
+            <div class="home-import">
+              <span class="home-import-label">皮肤</span>
+              <div class="home-import-current">
+                <span id="home-skin-name" class="home-import-detail"
+                  >内置皮肤</span
+                >
                 <button
                   id="home-skin-picker"
+                  class="home-import-picker soft-action"
                   type="button"
                   data-import="skin"
                   aria-haspopup="dialog"
                 >
                   导入皮肤
+                </button>
+              </div>
+            </div>
+            <div class="home-import">
+              <span class="home-import-label">自动演奏</span>
+              <div class="home-import-current">
+                <span class="home-import-detail">.osu / .osz</span>
+                <button
+                  type="button"
+                  class="home-import-picker soft-action"
+                  data-import="auto"
+                  aria-haspopup="dialog"
+                >
+                  导入谱面
                 </button>
               </div>
             </div>
@@ -726,6 +743,8 @@
         <input id="replay-file" type="file" accept=".osr" hidden />
         <input id="map-file" type="file" accept=".osz" hidden />
         <input id="map-folder" type="file" webkitdirectory multiple hidden />
+        <input id="auto-file" type="file" accept=".osu,.osz" hidden />
+        <input id="auto-folder" type="file" webkitdirectory multiple hidden />
         <input id="skin-file" type="file" accept=".osk,.zip" hidden />
         <input
           id="lazer-avatar-file"
@@ -782,6 +801,34 @@
             恢复默认皮肤
           </button>
         </div>
+      </dialog>
+      <dialog
+        id="auto-difficulty-dialog"
+        class="tool-dialog import-dialog difficulty-dialog"
+        aria-labelledby="auto-difficulty-title"
+      >
+        <div class="tool-heading">
+          <h2 id="auto-difficulty-title" tabindex="-1" autofocus>
+            选择谱面难度
+          </h2>
+          <form method="dialog">
+            <button
+              class="icon-button soft-action"
+              type="submit"
+              value="cancel"
+              aria-label="关闭"
+            >
+              ×
+            </button>
+          </form>
+        </div>
+        <form class="difficulty-form" method="dialog">
+          <ul
+            id="auto-difficulty-list"
+            class="difficulty-list"
+            role="list"
+          ></ul>
+        </form>
       </dialog>
       <dialog id="site-docs" class="docs-dialog" aria-labelledby="docs-title">
         <div class="docs-heading">

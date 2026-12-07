@@ -15,12 +15,14 @@ import { setupVideoExport } from "./export-dialog.js";
 import { setupPreviewControls } from "./preview-controls.js";
 import { ReplayRenderer, HIT_COLOR, HIT_LABEL, WIDTH } from "./renderer.js";
 import { FLASHLIGHT } from "./format.js";
-import { acquireBeatmap, loadReplay } from "./load.js";
+import { acquireAutoplayMedia, acquireBeatmap, loadReplay } from "./load.js";
 import {
   MAX_BEATMAP_PACKAGE,
+  openAutoplayBeatmaps,
   readBeatmapArchive,
   readBeatmapFolder,
 } from "./beatmap.js";
+import { createAutoplayReplay } from "./autoplay.js";
 import { prepareBeatmapAudio } from "./audio.js";
 import { simulate, trackRate } from "./judgement.js";
 import { stableHitWindows } from "./stable-judgement.js";
@@ -45,7 +47,7 @@ import { prepareReplayEffects } from "./replay-effects.js";
 import { prepareReplaySounds } from "./replay-sounds.js";
 import { ReplaySoundPlayer } from "./sound-player.js";
 import { drawHitErrorMeter, prepareHitErrorArrow } from "./hit-error-meter.js";
-import { clampScrollSpeed } from "./scroll-speed.js";
+import { clampScrollSpeed, DEFAULT_SCROLL_SPEED } from "./scroll-speed.js";
 import {
   rankingAccuracy,
   rankingCombo,
@@ -74,6 +76,7 @@ const byId = (key) => document.getElementById(key);
 const app = byId("app");
 const siteDocs = byId("site-docs");
 const importDialog = byId("import-dialog");
+const autoDifficultyDialog = byId("auto-difficulty-dialog");
 const exportDialog = byId("export-dialog");
 const mapRecovery = byId("map-recovery");
 const preview = setupPreviewControls(app, {
@@ -125,10 +128,14 @@ const rankingBack = byId("back-to-stage");
 const rankingBackArt = byId("ranking-back-art");
 let renderer = new ReplayRenderer(stage);
 const scrollDirectionKey = "mania-replay-scroll-direction";
+const scrollSpeedKey = "mania-replay-scroll-speed";
 try {
   const savedDirection = localStorage.getItem(scrollDirectionKey);
   if (["up", "down"].includes(savedDirection))
     scrollDirection.value = savedDirection;
+  const savedSpeed = localStorage.getItem(scrollSpeedKey);
+  if (savedSpeed?.trim() && Number.isFinite(Number(savedSpeed)))
+    renderer.scrollSpeed = clampScrollSpeed(Number(savedSpeed));
 } catch {
   // The controls still work if the browser blocks local storage.
 }
@@ -260,24 +267,22 @@ function renderStatus() {
   return message;
 }
 
-function setStatus(message, error = false) {
+function setStatus(message, error = false, previewMessage = false) {
   statusMessage = message;
   byId("status").dataset.error = String(error);
   const notice = byId("preview-notice");
   clearTimeout(previewNoticeTimer);
-  notice.hidden = !model || !error;
+  notice.hidden = !model || !(error || previewMessage);
   if (!notice.hidden) {
-    notice.dataset.error = "true";
+    notice.dataset.error = String(error);
     previewNoticeTimer = setTimeout(() => (notice.hidden = true), 6500);
   }
   diagnostics.log(error ? "error" : "info", renderStatus());
 }
 
-function resource(data, type) {
+function resource(data) {
   if (!data) return "";
-  const url = URL.createObjectURL(
-    data instanceof Blob ? data : new Blob([data], { type }),
-  );
+  const url = URL.createObjectURL(data);
   assetUrls.push(url);
   return url;
 }
@@ -369,7 +374,8 @@ function populateResults(replay, map, background) {
   resultMap = map;
   computedResults = Boolean(
     model &&
-    ((replay.client !== "lazer" && model.simulation.failureTime === null) ||
+    (replay.autoplay ||
+      (replay.client !== "lazer" && model.simulation.failureTime === null) ||
       (replay.client === "lazer" && model.scoringMode === "stable")),
   );
   byId("result-art").style.backgroundImage = background
@@ -387,7 +393,7 @@ function updateResultText() {
   const map = resultMap;
   byId("result-title").textContent =
     model || map.metadata.Title ? titleFor(map) : "Beatmap not loaded";
-  const date = Number.isFinite(replay.date.valueOf())
+  const date = Number.isFinite(replay.date?.valueOf())
     ? new Intl.DateTimeFormat("en-GB", {
         year: "numeric",
         month: "2-digit",
@@ -477,7 +483,8 @@ function updateResultNumbers() {
   );
   byId("result-recorded").setAttribute("aria-pressed", String(!simulation));
   byId("result-recorded").disabled = Boolean(
-    model && mode === "stable" && replay.client === "lazer",
+    replay.autoplay ||
+    (model && mode === "stable" && replay.client === "lazer"),
   );
   byId("result-recomputed").setAttribute(
     "aria-pressed",
@@ -925,19 +932,40 @@ function hideRankingCursor() {
 }
 
 async function installModel(task, archive, source) {
-  const { replay } = task;
-  const playableAudio = await prepareBeatmapAudio(
-    archive.audio,
-    archive.map.audio || "",
-  );
+  const playableAudio =
+    model?.archive === archive
+      ? model.audio
+      : await prepareBeatmapAudio(archive.audio, archive.map.audio || "");
   await rememberedSkin;
   if (current !== task || task.signal.aborted) return;
+
+  const background = archive.background
+    ? URL.createObjectURL(new Blob([archive.background]))
+    : "";
+  try {
+    await mountModel(task, archive, source, playableAudio, background);
+  } finally {
+    if (background && !assetUrls.includes(background))
+      URL.revokeObjectURL(background);
+  }
+}
+
+async function mountModel(task, archive, source, playableAudio, background) {
+  const { replay } = task;
   const nextModel = {
     replay,
+    archive,
     originalMap: archive.map,
     audio: playableAudio,
     soundFiles: archive.sounds,
   };
+  if (background && typeof Image.prototype.decode === "function") {
+    const image = new Image();
+    image.src = background;
+    await image.decode().catch(() => {});
+    if (current !== task || task.signal.aborted) return;
+    if (image.naturalWidth) nextModel.background = image;
+  }
   let assets;
   let overlay;
   let sounds;
@@ -968,21 +996,13 @@ async function installModel(task, archive, source) {
     ].join(" · "),
   );
   model = nextModel;
+  if (background) assetUrls.push(background);
   updateScoringCompatibility();
-  renderer.scrollSpeed = null;
   renderer.fullFlashlightView = controls.fullFlashlightView.checked = false;
   controls.originalSpeed.checked = false;
   applySkin(assets, overlay, sounds);
-  syncScrollControls(renderer.scrollSettings.value);
+  syncScrollControls();
   const song = resource(playableAudio);
-  const background = resource(archive.background, "");
-  if (background && typeof Image.prototype.decode === "function") {
-    const image = new Image();
-    image.src = background;
-    await image.decode().catch(() => {});
-    if (current !== task || task.signal.aborted) return;
-    if (image.naturalWidth) model.background = image;
-  }
   const begin = map.first - 2200;
   const end =
     simulation.failureTime ?? Math.max(map.last + 1250, replay.endTime);
@@ -1010,14 +1030,25 @@ async function installModel(task, archive, source) {
   mapRecovery.hidden = true;
   byId("track-title").textContent = titleFor(map);
   byId("track-title").title = byId("track-title").textContent;
+  updateReplayPicker();
   populateResults(replay, map, background);
-  setStatus(() =>
-    [t(source), t("MD5 已匹配"), ...(song ? [] : [t("谱面包缺少音频")])].join(
-      " · ",
-    ),
-  );
+  const missingAutoMedia =
+    replay.autoplay &&
+    ((map.audio && !song) || (map.background && !nextModel.background));
+  if (missingAutoMedia) {
+    setStatus("谱面缺少部分音乐或背景素材，自动演奏仍可预览。", false, true);
+  } else {
+    setStatus(() =>
+      [
+        t(source),
+        ...(!replay.autoplay ? [t("MD5 已匹配")] : []),
+        ...(song ? [] : [t("谱面包缺少音频")]),
+      ].join(" · "),
+    );
+  }
   showResults(false);
-  paint();
+  if (replay.autoplay) togglePlay();
+  else paint();
 }
 
 function evaluateReplay({ originalMap, replay }, mode) {
@@ -1108,7 +1139,7 @@ async function switchScoringMode() {
   const assets = renderer.assets;
   model = next;
   applySkin(assets, overlay, sounds);
-  syncScrollControls(renderer.scrollSpeed ?? renderer.scrollSettings.value);
+  syncScrollControls();
   const begin = next.map.first - 2200;
   const end =
     next.simulation.failureTime ??
@@ -1163,17 +1194,110 @@ function showMapError(task, error) {
 }
 
 async function selectReplay(read, label) {
+  const activeArchive = model?.archive;
   const task = nextTask(null);
   task.label = label;
-  resetPlayer();
+  if (!model) resetPlayer();
   setStatus("正在读取回放及查找谱面…");
   try {
     task.replay = await loadReplay(await read());
     if (current !== task) return;
-    await findMap(task);
+    if (activeArchive?.hash === task.replay.hash) {
+      await installModel(task, activeArchive, "已复用当前谱面");
+    } else {
+      if (model) resetPlayer();
+      await findMap(task);
+    }
   } catch (error) {
     if (current === task)
       setStatus(() => errorText(error) || t("回放文件无法读取。"), true);
+  }
+}
+
+function updateReplayPicker() {
+  byId("change-replay-label").textContent = t(
+    model?.replay.autoplay ? "添加玩家回放" : "更换回放",
+  );
+}
+
+function chooseAutoDifficulty(task, difficulties) {
+  const rows = document.createDocumentFragment();
+  for (const [index, { name, map }] of difficulties.entries()) {
+    const item = document.createElement("li");
+    const choice = document.createElement("button");
+    choice.type = "submit";
+    choice.value = String(index);
+    choice.className = "difficulty-choice soft-action";
+    choice.textContent = titleFor(map);
+    const path = name.replace(/\\/g, "/");
+    const separator = path.lastIndexOf("/");
+    if (separator > 0) {
+      const detail = document.createElement("span");
+      detail.className = "difficulty-path";
+      detail.textContent = path.slice(0, separator);
+      choice.append(detail);
+    }
+    item.append(choice);
+    rows.append(item);
+  }
+  byId("auto-difficulty-list").replaceChildren(rows);
+  autoDifficultyDialog.returnValue = "";
+  return new Promise((resolve) => {
+    const cancel = () => autoDifficultyDialog.close();
+    task.signal.addEventListener("abort", cancel, { once: true });
+    autoDifficultyDialog.addEventListener(
+      "close",
+      () => {
+        task.signal.removeEventListener("abort", cancel);
+        const choice = autoDifficultyDialog.returnValue;
+        resolve(choice ? (difficulties[Number(choice)] ?? null) : null);
+      },
+      { once: true },
+    );
+    autoDifficultyDialog.showModal();
+  });
+}
+
+async function importAutoplay(source) {
+  const activeArchive = model?.archive;
+  const task = nextTask(null);
+  setStatus("正在读取自动演奏谱面…");
+  try {
+    const beatmaps = await openAutoplayBeatmaps(source);
+    if (current !== task) return;
+    const { difficulties } = beatmaps;
+    const selected =
+      difficulties.length === 1
+        ? difficulties[0]
+        : await chooseAutoDifficulty(task, difficulties);
+    if (current !== task) return;
+    if (!selected) {
+      setStatus("");
+      return;
+    }
+    let archive = await beatmaps.read(selected);
+    if (current !== task) return;
+    if (
+      !source.archive &&
+      !source.folder &&
+      source.files.length === 1 &&
+      (archive.map.audio || archive.map.background)
+    ) {
+      const reusable =
+        activeArchive?.hash === archive.hash &&
+        (activeArchive.audio || activeArchive.background);
+      if (reusable) archive = activeArchive;
+      else {
+        setStatus("正在匹配谱面的音乐和背景…");
+        archive =
+          (await acquireAutoplayMedia(archive, task.signal, local)) || archive;
+      }
+    }
+    if (current !== task) return;
+    task.replay = createAutoplayReplay(archive);
+    await installModel(task, archive, "自动演奏");
+  } catch (error) {
+    if (current === task) setStatus(error, true);
   }
 }
 
@@ -1336,20 +1460,18 @@ async function routeFiles(files) {
   const archive = byExtension(/\.osz$/i);
   const customSkin = byExtension(/\.(osk|zip)$/i);
   if (archive) {
-    if (mapRecovery.hidden)
-      return setStatus(
-        "请先导入 .osr 回放。找不到匹配谱面时可补充谱面包。",
-        true,
-      );
-    return importMap(mapArchive(archive));
+    return mapRecovery.hidden
+      ? importAutoplay({ archive })
+      : importMap(mapArchive(archive));
   }
+  if (byExtension(/\.osu$/i)) return importAutoplay({ files });
   if (customSkin) {
     if (customSkin.size > MAX_SKIN_PACKAGE)
       setStatus("皮肤压缩包超过 128 MiB。", true);
     else await importSkin({ archive: customSkin }, customSkin.name);
     return;
   }
-  setStatus("请拖入 .osr 回放。", true);
+  setStatus("请拖入 .osr、.osz 或 .osu 文件。", true);
 }
 
 function togglePlay() {
@@ -1374,6 +1496,15 @@ for (const input of ["replay-file", "map-file", "skin-file"]) {
   });
 }
 for (const [input, open] of [
+  [
+    "auto-file",
+    (files) =>
+      importAutoplay({
+        archive: files.find((file) => /\.osz$/i.test(file.name)),
+        files,
+      }),
+  ],
+  ["auto-folder", (files) => importAutoplay({ files, folder: true })],
   [
     "map-folder",
     (files) =>
@@ -1401,11 +1532,19 @@ let importKind;
 function updateImportText() {
   if (!importKind) return;
   const importingMap = importKind === "map";
+  const importingAuto = importKind === "auto";
   byId("import-title").textContent = t(
-    importingMap ? "导入本地谱面" : "导入皮肤",
+    importingAuto ? "导入谱面" : importingMap ? "导入本地谱面" : "导入皮肤",
   );
   byId("import-hint").textContent = t(
-    importingMap ? "支持 .osz 或原始谱面文件夹" : "压缩包支持 .osk 和 .zip",
+    importingAuto
+      ? "支持 .osu、.osz 或谱面文件夹"
+      : importingMap
+        ? "支持 .osz 或原始谱面文件夹"
+        : "压缩包支持 .osk 和 .zip",
+  );
+  byId("import-archive").textContent = t(
+    importingAuto ? "选择文件" : "选择压缩包",
   );
 }
 
@@ -1415,7 +1554,7 @@ for (const button of app.querySelectorAll("[data-import]")) {
     const importingMap = importKind === "map";
     if (importingMap && mapRecovery.hidden) return;
     updateImportText();
-    byId("skin-preferences").hidden = importingMap;
+    byId("skin-preferences").hidden = importKind !== "skin";
     importDialog.showModal();
   });
 }
@@ -1443,7 +1582,13 @@ app.addEventListener("dragleave", (event) => {
 app.addEventListener("drop", (event) => {
   event.preventDefault();
   drop.classList.remove("active");
-  if (importDialog.open || exportDialog.open || siteDocs.open) return;
+  if (
+    importDialog.open ||
+    autoDifficultyDialog.open ||
+    exportDialog.open ||
+    siteDocs.open
+  )
+    return;
   void routeFiles(event.dataTransfer.files).catch((error) =>
     setStatus(error, true),
   );
@@ -1673,7 +1818,14 @@ byId("watch-again").addEventListener("click", () => {
   clock.seek(clock.begin);
   togglePlay();
 });
-function syncScrollControls(value) {
+function activeScrollSpeed() {
+  const settings = model && renderer.scrollSettings;
+  return settings?.recordedScale != null
+    ? settings.value
+    : (renderer.scrollSpeed ?? DEFAULT_SCROLL_SPEED);
+}
+
+function syncScrollControls(value = activeScrollSpeed()) {
   controls.scroll.value = String(value);
   updateSliderFill(controls.scroll);
   controls.scrollValue.value = String(value);
@@ -1681,6 +1833,11 @@ function syncScrollControls(value) {
 
 function setScrollSpeed(value) {
   renderer.scrollSpeed = clampScrollSpeed(value);
+  try {
+    localStorage.setItem(scrollSpeedKey, String(renderer.scrollSpeed));
+  } catch {
+    // Keep the current session's selection if saving fails.
+  }
   syncScrollControls(renderer.scrollSpeed);
   paint();
 }
@@ -1688,6 +1845,11 @@ function setScrollSpeed(value) {
 controls.scroll.addEventListener("input", () => {
   setScrollSpeed(controls.scroll.valueAsNumber);
 });
+controls.scroll.addEventListener("change", () => {
+  // Let keyboard users make repeated adjustments before leaving the slider.
+  if (!controls.scroll.matches(":focus-visible")) syncScrollControls();
+});
+controls.scroll.addEventListener("blur", () => syncScrollControls());
 controls.scrollValue.addEventListener("input", () => {
   if (
     controls.scrollValue.validity.valid &&
@@ -1699,9 +1861,10 @@ controls.scrollValue.addEventListener("input", () => {
 controls.scrollValue.addEventListener("change", () => {
   const value = controls.scrollValue.valueAsNumber;
   if (Number.isFinite(value)) setScrollSpeed(value);
-  else
-    syncScrollControls(renderer.scrollSpeed ?? renderer.scrollSettings.value);
+  syncScrollControls();
 });
+controls.scrollValue.addEventListener("blur", () => syncScrollControls());
+syncScrollControls();
 scrollDirection.addEventListener("change", () => {
   const direction = scrollDirection.value;
   renderer.setScrollDirection(direction);
@@ -1730,7 +1893,13 @@ function updateFullscreenButton() {
 }
 document.addEventListener("fullscreenchange", updateFullscreenButton);
 document.addEventListener("keydown", (event) => {
-  if (siteDocs.open || importDialog.open || exportDialog.open) return;
+  if (
+    siteDocs.open ||
+    importDialog.open ||
+    autoDifficultyDialog.open ||
+    exportDialog.open
+  )
+    return;
   if (event.key === "Escape") {
     if (!preview.isSelecting()) preview.closePanel(true);
     return;
@@ -1895,6 +2064,7 @@ onLanguageChange(() => {
   updateFullscreenButton();
   updateSkinControls();
   updateImportText();
+  updateReplayPicker();
   updatePreviewAudioStatus();
   if (model) {
     syncModControls();

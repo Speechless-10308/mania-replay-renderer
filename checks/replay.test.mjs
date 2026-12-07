@@ -53,7 +53,11 @@ import {
   skinNumber,
 } from "../src/skin-display.js";
 import { stableHitWindows } from "../src/stable-judgement.js";
-import { stableScrollSpeed } from "../src/scroll-speed.js";
+import {
+  lazerScrollSpeed,
+  scrollScale,
+  stableScrollSpeed,
+} from "../src/scroll-speed.js";
 
 const fixtures = [
   {
@@ -530,6 +534,17 @@ test("stable Universal speed uses 480-height units at the modded song clock", ()
   assert(Math.abs(ht.recordedScale * 0.75 - 1.12) < 0.000001);
   assert(Math.abs(dt.recordedScale * 1.5 - 0.91) < 0.000001);
   assert(Math.abs(ht.scalePerStep * 0.75 - dt.scalePerStep * 1.5) < 1e-9);
+});
+
+test("recorded scroll speed takes precedence over the browser preference and default", () => {
+  const recorded = stableScrollSpeed({ effectiveScrollSpeed: 12.5 }, 400, 1);
+  assert.equal(scrollScale(recorded, 36), recorded.recordedScale);
+  assert.equal(scrollScale(recorded, null), recorded.recordedScale);
+
+  for (const settings of [stableScrollSpeed({}, 400, 1), lazerScrollSpeed(1)]) {
+    assert.equal(scrollScale(settings, 36), 36 * settings.scalePerStep);
+    assert.equal(scrollScale(settings, null), 28 * settings.scalePerStep);
+  }
 });
 
 test("all displayed replay mod badges resolve to bundled skin images", async () => {

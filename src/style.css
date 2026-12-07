@@ -165,7 +165,7 @@ input[type="number"] {
   letter-spacing: -0.032em;
   text-align: center;
 }
-.home-skin {
+.home-import {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -175,33 +175,34 @@ input[type="number"] {
   border-bottom: 1px solid var(--border);
   font-size: calc(15px * var(--ui-scale));
 }
-.home-skin-label {
+.home-import + .home-import {
+  margin-top: 0;
+}
+.home-import-label {
   flex: none;
 }
-.home-skin-current {
+.home-import-current {
   display: flex;
   min-width: 0;
   align-items: center;
   justify-content: flex-end;
   gap: clamp(8px, 2vw, 18px);
 }
-#home-skin-name {
+.home-import-detail {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
 }
-#home-skin-picker {
+.home-import-picker.soft-action {
   flex: none;
   min-height: 44px;
   padding-inline: 3px;
-  border: 0;
-  background: transparent;
   color: var(--accent);
   font-size: calc(13px * var(--ui-scale));
 }
-#home-skin-picker:hover {
+.home-import-picker:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -1468,6 +1469,45 @@ summary {
   gap: 10px;
   margin: 18px var(--tool-inset) 14px;
 }
+.difficulty-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.difficulty-form {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-inline: var(--tool-inset);
+}
+.difficulty-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.difficulty-list li {
+  border-top: 1px solid var(--control-line);
+}
+.difficulty-choice {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  min-height: 44px;
+  align-content: center;
+  padding: 9px 0;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: calc(14px * var(--ui-scale));
+}
+.difficulty-choice:focus-visible {
+  outline-offset: -2px;
+}
+.difficulty-path {
+  color: var(--muted);
+  font-size: 0.85em;
+}
 .import-source {
   min-width: 0;
   min-height: 52px;
@@ -1569,7 +1609,7 @@ summary {
     display: block;
     margin-top: 4px;
   }
-  .home-skin {
+  .home-import {
     font-size: calc(14px * var(--ui-scale));
   }
   .transport-actions {

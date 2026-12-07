@@ -113,6 +113,7 @@ export function parseBeatmap(source) {
         column,
         time,
         end: Math.max(time, tail),
+        isHold: Boolean(Number(type) & 128),
         sample: {
           flags: Number(sound) || 0,
           normal: Number(normal) || 0,
@@ -166,16 +167,16 @@ function selectMap(maps, hash) {
         ? "谱面 MD5 不一致。请导入录制时使用的原谱文件夹。"
         : "所选谱面没有可读取的 .osu 文件。",
     );
-  return { name, map: parseBeatmap(decoder.decode(maps[name])) };
+  return { name, hash, map: parseBeatmap(decoder.decode(maps[name])) };
 }
 
-function beatmapMedia({ name, map }, storyboards) {
+function beatmapMedia({ name, hash, map }, storyboards, sameDirectory = false) {
   const directory = normalize(name).split("/").slice(0, -1).join("/");
   const candidates = (asset) =>
     asset
       ? [
           directory ? `${directory}/${normalize(asset)}` : normalize(asset),
-          normalize(asset),
+          ...(directory && !sameDirectory ? [normalize(asset)] : []),
         ]
       : [];
   const audioPaths = candidates(map.audio);
@@ -184,7 +185,8 @@ function beatmapMedia({ name, map }, storyboards) {
   const storyboardName = Object.keys(storyboards).find((entry) => {
     const parts = normalize(entry).split("/");
     const basename = parts.pop().replace(/\.osb$/, "");
-    const atBeatmap = parts.join("/") === directory || parts.length === 0;
+    const atBeatmap =
+      parts.join("/") === directory || (!sameDirectory && !parts.length);
     return (
       atBeatmap &&
       basename ===
@@ -214,13 +216,13 @@ function beatmapMedia({ name, map }, storyboards) {
       namedSounds.add(path.replace(soundFile, ""));
   }
   function isSound(entry) {
-    const basename = entry
-      .slice(entry.lastIndexOf("/") + 1)
-      .replace(soundFile, "");
+    const slash = entry.lastIndexOf("/");
+    const basename = entry.slice(slash + 1).replace(soundFile, "");
     return (
       soundFile.test(entry) &&
       (namedSounds.has(entry.replace(soundFile, "")) ||
-        gameplaySound.test(basename))
+        ((!sameDirectory || entry.slice(0, Math.max(0, slash)) === directory) &&
+          gameplaySound.test(basename)))
     );
   }
   return {
@@ -246,6 +248,7 @@ function beatmapMedia({ name, map }, storyboards) {
       }
       return {
         map,
+        hash,
         audio: lookup(audioPaths),
         background: lookup(backgroundPaths),
         sounds,
@@ -263,7 +266,7 @@ export function readBeatmapArchive(bytes, expectedHash) {
   return media.resolve(unzipSync(bytes, { filter: media.filter }));
 }
 
-export async function readBeatmapFolder(files, expectedHash) {
+function folderReader(files) {
   const entries = files.map((file) => ({
     file,
     name: file.webkitRelativePath?.replace(/^[^/]+\//, "") || file.name,
@@ -286,9 +289,58 @@ export async function readBeatmapFolder(files, expectedHash) {
       ),
     );
   }
+  return read;
+}
+
+export async function readBeatmapFolder(files, expectedHash) {
+  const read = folderReader(files);
   const selected = selectMap(await read(isMap), expectedHash);
   const media = beatmapMedia(selected, await read(isStoryboard));
   return media.resolve(await read(media.filter));
+}
+
+export async function openAutoplayBeatmaps({ archive, files }) {
+  let read;
+  if (archive) {
+    if (archive.size > MAX_BEATMAP_PACKAGE)
+      throw new LocalizedError("谱面包超过 256 MiB。");
+    const bytes = new Uint8Array(await archive.arrayBuffer());
+    let total = 0;
+    read = (filter) =>
+      unzipSync(bytes, {
+        filter(entry) {
+          if (!filter(entry)) return false;
+          total += entry.originalSize;
+          if (total > MAX_BEATMAP_PACKAGE)
+            throw new LocalizedError(
+              "谱面文件超过 256 MiB。请选择单首歌曲的文件夹。",
+            );
+          return true;
+        },
+      });
+  } else {
+    read = folderReader(files);
+  }
+  const difficulties = [];
+  let firstError;
+  for (const [name, bytes] of Object.entries(await read(isMap))) {
+    try {
+      const map = parseBeatmap(decoder.decode(bytes));
+      difficulties.push({ name, map, hash: checksum(bytes) });
+    } catch (error) {
+      if (!(error instanceof LocalizedError)) throw error;
+      firstError ||= error;
+    }
+  }
+  if (!difficulties.length)
+    throw firstError || new LocalizedError("所选谱面没有可读取的 .osu 文件。");
+  return {
+    difficulties,
+    async read(selected) {
+      const media = beatmapMedia(selected, await read(isStoryboard), true);
+      return media.resolve(await read(media.filter));
+    },
+  };
 }
 
 export function makeScrollMap(map) {

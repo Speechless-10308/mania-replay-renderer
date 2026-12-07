@@ -537,6 +537,7 @@ test(
       stableScrollSpeed(replay, renderer.scroll.baseBeat, 1),
     );
     renderer.set({ ...model, replay: { ...replay, client: "lazer" } }, assets);
+    assert.equal(renderer.scrollSettings.value, 28);
     assert.deepEqual(renderer.scrollSettings, lazerScrollSpeed(1));
   },
 );

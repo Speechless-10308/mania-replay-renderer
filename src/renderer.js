@@ -3,7 +3,11 @@ import { FADE_IN, FLASHLIGHT, HIDDEN, upperBound } from "./format.js";
 import { makeScrollMap } from "./beatmap.js";
 import { BURST_LIFETIME, clamp01, judgementPose } from "./replay-effects.js";
 import { failureFallTime } from "./results-transition.js";
-import { lazerScrollSpeed, stableScrollSpeed } from "./scroll-speed.js";
+import {
+  lazerScrollSpeed,
+  scrollScale,
+  stableScrollSpeed,
+} from "./scroll-speed.js";
 import { SkinAnimation } from "./skin-animation.js";
 import { prepareLazerHud } from "./lazer-skin.js";
 import { prepareLazerBreak } from "./lazer-break.js";
@@ -663,11 +667,7 @@ export class ReplayRenderer {
     const hit = stage.upsideDown ? HEIGHT - stage.hit : stage.hit;
     const visualY = (value) => (stage.upsideDown ? HEIGHT - value : value);
     const position = this.scroll.position(time);
-    const { recordedScale, scalePerStep } = this.scrollSettings;
-    const speed =
-      this.scrollSpeed === null
-        ? recordedScale
-        : this.scrollSpeed * scalePerStep;
+    const speed = scrollScale(this.scrollSettings, this.scrollSpeed);
     const windowBefore = position - (HEIGHT - stage.hit + 25) / speed;
     const windowAfter = position + (stage.hit + 25) / speed;
     const keyAges = simulation.inputs.map((input) => {

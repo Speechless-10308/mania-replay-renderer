@@ -36,7 +36,7 @@ The result screen codes and skin system codes are adapted from danser-go by Wiek
 
 -------------------------------------------------------------------------------
 
-osu!lazer Mania PP calculation and HUD components
+osu!lazer Mania Autoplay, PP calculation and HUD components
 Adapted from osu! source licensed under MIT.
 
 Copyright (c) 2025 ppy Pty Ltd <contact@ppy.sh>.

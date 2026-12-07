@@ -202,3 +202,16 @@ export async function acquireBeatmap(hash, signal, local, suppliedSet) {
     signal.removeEventListener("abort", cancel);
   }
 }
+
+export async function acquireAutoplayMedia({ hash, map }, signal, local) {
+  const deadline = timedSignal(signal, 6000);
+  const id = Number(map.metadata.BeatmapSetID);
+  const setId = Number.isSafeInteger(id) && id > 0 ? id : undefined;
+  try {
+    return await acquireBeatmap(hash, deadline.signal, local, setId);
+  } catch {
+    return null;
+  } finally {
+    deadline.stop();
+  }
+}
